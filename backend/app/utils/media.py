@@ -51,7 +51,7 @@ def crop_geometry(
     crop_center_x: float,
     crop_center_y: float,
 ) -> tuple[int, int, int, int]:
-    target_ratio = 16 / 9
+    target_ratio = 9 / 16
     source_ratio = width / height if height else target_ratio
 
     if source_ratio >= target_ratio:

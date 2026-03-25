@@ -29,11 +29,13 @@ function clamp01(value: number) {
   return Math.min(1, Math.max(0, value));
 }
 
+const TARGET_CROP_ASPECT = 9 / 16;
+
 function getCropFrame(meta: JobRecord['source_video_meta'], cropCenterX: number, cropCenterY: number) {
   const width = meta?.width ?? 16;
   const height = meta?.height ?? 9;
   const sourceAspect = width / height;
-  const targetAspect = 16 / 9;
+  const targetAspect = TARGET_CROP_ASPECT;
 
   if (sourceAspect >= targetAspect) {
     const frameWidth = (targetAspect / sourceAspect) * 100;
@@ -50,7 +52,7 @@ function cropCenterFromPointer(meta: JobRecord['source_video_meta'], rect: DOMRe
   const width = meta?.width ?? 16;
   const height = meta?.height ?? 9;
   const sourceAspect = width / height;
-  const targetAspect = 16 / 9;
+  const targetAspect = TARGET_CROP_ASPECT;
   const pointerX = clamp01((clientX - rect.left) / rect.width);
   const pointerY = clamp01((clientY - rect.top) / rect.height);
 
@@ -79,9 +81,11 @@ export function ClipEditor(props: {
 }) {
   const { job, clipIndex, onJobUpdated, onCancel } = props;
   const clip = pickClip(job, clipIndex);
-  const videoRef = useRef<HTMLVideoElement>(null);
   const cropPreviewRef = useRef<HTMLVideoElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const sourceFrameRef = useRef<HTMLDivElement>(null);
+  const cropModalFrameRef = useRef<HTMLDivElement>(null);
+  const cropModalVideoRef = useRef<HTMLVideoElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const [duration, setDuration] = useState(0);
   const [playhead, setPlayhead] = useState(0);
@@ -93,8 +97,9 @@ export function ClipEditor(props: {
   const [saving, setSaving] = useState(false);
   const [drag, setDrag] = useState<'start' | 'end' | null>(null);
   const [playing, setPlaying] = useState(false);
-  const [cropDragEnabled, setCropDragEnabled] = useState(false);
-  const [cropDragging, setCropDragging] = useState(false);
+  const [cropModalOpen, setCropModalOpen] = useState(false);
+  const [cropModalTime, setCropModalTime] = useState(clip?.start ?? 0);
+  const [cropModalDragging, setCropModalDragging] = useState(false);
   const startRef = useRef(start);
   const endRef = useRef(end);
   startRef.current = start;
@@ -128,6 +133,7 @@ export function ClipEditor(props: {
     setEnd(clip.end);
     setCropCenterX(clip.crop_center_x ?? 0.5);
     setCropCenterY(clip.crop_center_y ?? 0.5);
+    setCropModalTime(clip.start);
   }, [clip, clipIndex, job.id]);
 
   useEffect(() => {
@@ -178,72 +184,84 @@ export function ClipEditor(props: {
   }, [drag, duration]);
 
   useEffect(() => {
-    if (!cropDragging || !sourceFrameRef.current) return;
+    if (!cropModalDragging || !cropModalFrameRef.current) return;
     const onMove = (e: PointerEvent) => {
-      const target = sourceFrameRef.current;
+      const target = cropModalFrameRef.current;
       if (!target) return;
       const next = cropCenterFromPointer(sourceMeta, target.getBoundingClientRect(), e.clientX, e.clientY);
       setCropCenterX(next.cropCenterX);
       setCropCenterY(next.cropCenterY);
     };
-    const onUp = () => setCropDragging(false);
+    const onUp = () => setCropModalDragging(false);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
-  }, [cropDragging, sourceMeta]);
+  }, [cropModalDragging, sourceMeta]);
+
+  useEffect(() => {
+    if (!cropModalOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setCropModalOpen(false);
+        setCropModalDragging(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [cropModalOpen]);
 
   const seekToLocal = useCallback((t: number) => {
-    const el = videoRef.current;
     const preview = cropPreviewRef.current;
-    if (!el) return;
-    el.currentTime = t;
-    if (preview) preview.currentTime = t;
+    const source = videoRef.current;
+    if (!preview) return;
+    preview.currentTime = t;
+    if (source) source.currentTime = t;
     setPlayhead(t);
   }, []);
 
   const onLoaded = () => {
-    const el = videoRef.current;
     const preview = cropPreviewRef.current;
-    if (!el) return;
-    setDuration(el.duration || 0);
+    const source = videoRef.current;
+    if (!preview) return;
+    setDuration(preview.duration || 0);
     const anchor = clip?.start ?? start;
-    if (preview) preview.currentTime = anchor;
+    if (source) source.currentTime = anchor;
     seekToLocal(anchor);
   };
 
   const onTimeUpdate = () => {
-    const el = videoRef.current;
     const preview = cropPreviewRef.current;
-    if (!el) return;
-    const t = el.currentTime;
-    if (preview && Math.abs(preview.currentTime - t) > 0.08) preview.currentTime = t;
+    const source = videoRef.current;
+    if (!preview) return;
+    const t = preview.currentTime;
+    if (source && Math.abs(source.currentTime - t) > 0.08) source.currentTime = t;
     setPlayhead(t);
     if (t > end) {
-      el.pause();
-      preview?.pause();
+      preview.pause();
+      source?.pause();
       setPlaying(false);
       seekToLocal(end);
     }
   };
 
   const togglePlay = () => {
-    const el = videoRef.current;
     const preview = cropPreviewRef.current;
-    if (!el) return;
-    if (el.paused) {
-      if (el.currentTime < start || el.currentTime > end) seekToLocal(start);
-      void el.play();
-      if (preview) {
-        preview.currentTime = el.currentTime;
-        void preview.play();
+    const source = videoRef.current;
+    if (!preview) return;
+    if (preview.paused) {
+      if (preview.currentTime < start || preview.currentTime > end) seekToLocal(start);
+      void preview.play();
+      if (source) {
+        source.currentTime = preview.currentTime;
+        void source.play();
       }
       setPlaying(true);
     } else {
-      el.pause();
-      preview?.pause();
+      preview.pause();
+      source?.pause();
       setPlaying(false);
     }
   };
@@ -274,6 +292,21 @@ export function ClipEditor(props: {
     }
   };
 
+  const openCropModal = () => {
+    const preview = cropPreviewRef.current;
+    const source = videoRef.current;
+    preview?.pause();
+    source?.pause();
+    setPlaying(false);
+    setCropModalTime(Math.min(end, Math.max(start, playhead || start)));
+    setCropModalOpen(true);
+  };
+
+  const resetCrop = () => {
+    setCropCenterX(0.5);
+    setCropCenterY(0.5);
+  };
+
   if (!clip || !job.source_video_url) {
     return (
       <div className="mx-auto max-w-md rounded-lg border border-dashed border-outline-variant/40 p-6 text-center">
@@ -288,6 +321,7 @@ export function ClipEditor(props: {
   const playPct = duration ? (playhead / duration) * 100 : 0;
   const rangeLeft = duration ? (start / duration) * 100 : 0;
   const rangeWidth = duration ? ((end - start) / duration) * 100 : 0;
+  const previewObjectPosition = `${cropCenterX * 100}% ${cropCenterY * 100}%`;
 
   return (
     <div className="flex w-full flex-col gap-3">
@@ -319,77 +353,53 @@ export function ClipEditor(props: {
 
       <div className="grid grid-cols-12 gap-3">
         <div className="col-span-12 flex min-h-0 flex-col overflow-hidden rounded-lg border border-outline-variant/10 bg-surface-container-lowest lg:col-span-8">
-          <div
-            ref={sourceFrameRef}
-            className="group relative isolate w-full max-w-full overflow-hidden rounded-md bg-black"
-            style={{ aspectRatio: `${sourceMeta?.width ?? 16} / ${sourceMeta?.height ?? 9}` }}
-          >
-            <video
-              ref={videoRef}
-              className="source-stage-video absolute inset-0 z-0 h-full w-full object-contain"
-              src={src}
-              preload="metadata"
-              onLoadedMetadata={onLoaded}
-              onTimeUpdate={onTimeUpdate}
-              onPlay={() => setPlaying(true)}
-              onPause={() => setPlaying(false)}
-              playsInline
-            />
-            {cropDimClipPath ? (
-              <div
-                className="pointer-events-none absolute inset-0 z-[1] bg-black/55"
-                style={{ clipPath: cropDimClipPath }}
-                aria-hidden
+          <div className="flex flex-1 items-center justify-center bg-[radial-gradient(circle_at_top,_rgba(0,0,0,0.16),_transparent_55%),linear-gradient(180deg,rgba(0,0,0,0.04),transparent)] p-4 md:p-6">
+            <div className="relative w-full max-w-[360px] overflow-hidden rounded-[28px] border border-white/10 bg-black shadow-[0_24px_80px_rgba(0,0,0,0.35)]" style={{ aspectRatio: '9 / 16' }}>
+              <video
+                ref={cropPreviewRef}
+                className="absolute inset-0 z-0 h-full w-full object-cover"
+                src={src}
+                preload="metadata"
+                muted
+                onLoadedMetadata={onLoaded}
+                onTimeUpdate={onTimeUpdate}
+                onPlay={() => setPlaying(true)}
+                onPause={() => setPlaying(false)}
+                playsInline
+                style={{ objectPosition: previewObjectPosition }}
               />
-            ) : null}
-            <div
-              className={`absolute z-[2] box-border ${cropDragEnabled ? 'pointer-events-auto cursor-grab active:cursor-grabbing border-[#fff3ac]' : 'pointer-events-none border-primary-container'}`}
-              style={{
-                ...cropFrame,
-                borderWidth: 2,
-                borderStyle: 'solid',
-                borderRadius: 12,
-                boxSizing: 'border-box',
-              }}
-              onPointerDown={(e) => {
-                if (!cropDragEnabled || !sourceFrameRef.current) return;
-                e.preventDefault();
-                const next = cropCenterFromPointer(sourceMeta, sourceFrameRef.current.getBoundingClientRect(), e.clientX, e.clientY);
-                setCropCenterX(next.cropCenterX);
-                setCropCenterY(next.cropCenterY);
-                setCropDragging(true);
-              }}
-            >
-              <span className="pointer-events-none absolute left-2 top-2 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
-                16:9
-              </span>
-            </div>
-            <div className="pointer-events-none absolute inset-0 z-[3] flex items-center justify-center">
-              <button
-                type="button"
-                onClick={togglePlay}
-                className="pointer-events-auto flex h-14 w-14 items-center justify-center rounded-full border border-white/25 bg-black/35 text-white backdrop-blur-sm transition-opacity hover:bg-black/50"
-                aria-label={playing ? 'Pause' : 'Lecture'}
-              >
-                <span className="material-symbols-outlined text-4xl" style={{ fontVariationSettings: "'FILL' 1" }}>
-                  {playing ? 'pause' : 'play_arrow'}
-                </span>
-              </button>
-            </div>
-            <div className="pointer-events-none absolute bottom-0 left-0 right-0 z-[4] bg-gradient-to-t from-black/55 to-transparent p-3">
-              <div className="flex items-center gap-4 font-mono text-xs text-white">
-                <span>{toTimecode(playhead)}</span>
-                <div className="relative h-1 flex-1 overflow-hidden rounded-full bg-white/20">
-                  <div className="h-full bg-primary-container" style={{ width: `${playPct}%` }} />
+              <div className="pointer-events-none absolute inset-x-0 top-0 z-[1] h-28 bg-gradient-to-b from-black/65 via-black/20 to-transparent" />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[1] h-36 bg-gradient-to-t from-black/78 via-black/26 to-transparent" />
+              <div className="absolute left-3 top-3 z-[2] rounded-full border border-white/15 bg-black/45 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.2em] text-white/90 backdrop-blur">
+                Sortie 9:16
+              </div>
+              <div className="pointer-events-none absolute inset-0 z-[2] flex items-center justify-center">
+                <button
+                  type="button"
+                  onClick={togglePlay}
+                  className="pointer-events-auto flex h-14 w-14 items-center justify-center rounded-full border border-white/25 bg-black/35 text-white backdrop-blur-sm transition-opacity hover:bg-black/50"
+                  aria-label={playing ? 'Pause' : 'Lecture'}
+                >
+                  <span className="material-symbols-outlined text-4xl" style={{ fontVariationSettings: "'FILL' 1" }}>
+                    {playing ? 'pause' : 'play_arrow'}
+                  </span>
+                </button>
+              </div>
+              {subtitle ? (
+                <div className="pointer-events-none absolute bottom-16 left-1/2 z-[3] w-[86%] -translate-x-1/2 rounded-xl bg-black/72 px-3 py-2 text-center text-[12px] font-medium leading-snug text-white backdrop-blur-sm">
+                  {subtitle}
                 </div>
-                <span>{toTimecode(duration)}</span>
+              ) : null}
+              <div className="pointer-events-none absolute bottom-0 left-0 right-0 z-[3] p-3">
+                <div className="flex items-center gap-3 font-mono text-[11px] text-white">
+                  <span>{toTimecode(playhead)}</span>
+                  <div className="relative h-1 flex-1 overflow-hidden rounded-full bg-white/20">
+                    <div className="h-full bg-primary-container" style={{ width: `${playPct}%` }} />
+                  </div>
+                  <span>{toTimecode(duration)}</span>
+                </div>
               </div>
             </div>
-            {subtitle ? (
-              <div className="pointer-events-none absolute bottom-14 left-1/2 z-[4] max-w-[92%] -translate-x-1/2 rounded-md bg-black/75 px-2.5 py-1 text-center text-[12px] text-white">
-                {subtitle}
-              </div>
-            ) : null}
           </div>
           <div className="flex items-center justify-between border-t border-outline-variant/10 px-3 py-2">
             <div className="flex items-center gap-3">
@@ -402,7 +412,7 @@ export function ClipEditor(props: {
                   {playing ? 'pause' : 'play_arrow'}
                 </span>
               </button>
-              <span className="text-[11px] text-on-surface-variant">Lecture · barre du bas pour le temps</span>
+              <span className="text-[11px] text-on-surface-variant">Aperçu vertical 9:16 du rendu final</span>
             </div>
           </div>
         </div>
@@ -470,36 +480,56 @@ export function ClipEditor(props: {
           <div className="rounded-lg border border-outline-variant/20 bg-surface-container-lowest p-3">
             <p className="font-headline text-[13px] font-bold text-on-surface">{clip.title}</p>
             <p className="mt-0.5 line-clamp-2 text-[11px] text-on-surface-variant">{clip.reason}</p>
+            <div className="mt-3 overflow-hidden rounded-md border border-outline-variant/20 bg-black">
+              <div
+                ref={sourceFrameRef}
+                className="relative w-full overflow-hidden"
+                style={{ aspectRatio: `${sourceMeta?.width ?? 16} / ${sourceMeta?.height ?? 9}` }}
+              >
+                <video
+                  ref={videoRef}
+                  className="absolute inset-0 h-full w-full object-contain"
+                  src={src}
+                  muted
+                  playsInline
+                  preload="metadata"
+                  onLoadedMetadata={(event) => {
+                    event.currentTarget.currentTime = playhead || start;
+                  }}
+                />
+                {cropDimClipPath ? (
+                  <div className="pointer-events-none absolute inset-0 bg-black/55" style={{ clipPath: cropDimClipPath }} aria-hidden />
+                ) : null}
+                <div
+                  className="pointer-events-none absolute border-2 border-primary-container"
+                  style={{
+                    ...cropFrame,
+                    borderRadius: 12,
+                    boxSizing: 'border-box',
+                  }}
+                >
+                  <span className="pointer-events-none absolute left-2 top-2 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                    9:16
+                  </span>
+                </div>
+              </div>
+            </div>
+            <p className="mt-2 text-[11px] text-on-surface-variant">Source 16:9 avec la zone réellement gardée pour la sortie verticale.</p>
             <div className="mt-3 flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => setCropDragEnabled((v) => !v)}
+                onClick={openCropModal}
                 className="rounded-lg border border-outline-variant/30 bg-surface-container-low px-3 py-2 text-xs font-semibold text-on-surface"
               >
-                {cropDragEnabled ? 'Verrouiller le crop 16:9' : 'Déplacer le crop 16:9'}
+                Recropper
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setCropCenterX(0.5);
-                  setCropCenterY(0.5);
-                }}
+                onClick={resetCrop}
                 className="rounded-lg border border-outline-variant/30 px-3 py-2 text-xs font-semibold text-on-surface-variant"
               >
                 Recentrer
               </button>
-            </div>
-            <div className="mt-3 overflow-hidden rounded-md border border-outline-variant/20 bg-black">
-              <div className="relative aspect-video w-full">
-                <video
-                  ref={cropPreviewRef}
-                  className="preview-video-cropped h-full w-full object-cover"
-                  src={src}
-                  muted
-                  playsInline
-                  style={{ objectPosition: `${cropCenterX * 100}% ${cropCenterY * 100}%` }}
-                />
-              </div>
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
               <button
@@ -606,6 +636,76 @@ export function ClipEditor(props: {
           </div>
         </div>
       </div>
+
+      {cropModalOpen ? (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center p-4">
+          <button type="button" className="absolute inset-0 bg-black/72 backdrop-blur-[2px]" aria-label="Fermer" onClick={() => setCropModalOpen(false)} />
+          <div className="relative z-[1] flex w-full max-w-5xl flex-col gap-3 rounded-2xl border border-white/10 bg-[#111315] p-4 shadow-[0_32px_120px_rgba(0,0,0,0.45)]">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-headline text-[15px] font-bold text-white">Recrop sur image figée</h3>
+                <p className="mt-1 text-[12px] text-white/65">
+                  Déplace le cadre 9:16 sur la frame courante, puis ferme la popup pour revenir à l’éditeur.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCropModalOpen(false)}
+                className="rounded-lg border border-white/10 px-3 py-1.5 text-[12px] font-semibold text-white/80 transition-colors hover:bg-white/6"
+              >
+                Fermer
+              </button>
+            </div>
+
+            <div
+              ref={cropModalFrameRef}
+              className="relative overflow-hidden rounded-xl bg-black"
+              style={{ aspectRatio: `${sourceMeta?.width ?? 16} / ${sourceMeta?.height ?? 9}` }}
+            >
+              <video
+                ref={cropModalVideoRef}
+                className="absolute inset-0 h-full w-full object-contain"
+                src={src}
+                muted
+                playsInline
+                preload="metadata"
+                onLoadedMetadata={(event) => {
+                  event.currentTarget.currentTime = cropModalTime;
+                  event.currentTarget.pause();
+                }}
+              />
+              {cropDimClipPath ? (
+                <div className="pointer-events-none absolute inset-0 bg-black/58" style={{ clipPath: cropDimClipPath }} aria-hidden />
+              ) : null}
+              <div
+                className="absolute cursor-grab border-2 border-[#fff3ac] active:cursor-grabbing"
+                style={{
+                  ...cropFrame,
+                  borderRadius: 16,
+                  boxSizing: 'border-box',
+                }}
+                onPointerDown={(event) => {
+                  if (!cropModalFrameRef.current) return;
+                  event.preventDefault();
+                  const next = cropCenterFromPointer(sourceMeta, cropModalFrameRef.current.getBoundingClientRect(), event.clientX, event.clientY);
+                  setCropCenterX(next.cropCenterX);
+                  setCropCenterY(next.cropCenterY);
+                  setCropModalDragging(true);
+                }}
+              >
+                <span className="pointer-events-none absolute left-3 top-3 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                  9:16
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/65">
+              <span>Frame de référence: {toTimecode(cropModalTime)}</span>
+              <span>Centre crop: X {cropCenterX.toFixed(2)} · Y {cropCenterY.toFixed(2)}</span>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
