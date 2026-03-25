@@ -30,6 +30,7 @@ function clamp01(value: number) {
 }
 
 const TARGET_CROP_ASPECT = 9 / 16;
+const FALLBACK_WAVEFORM_BARS = Array.from({ length: 120 }, (_, i) => 0.2 + (((i * 17) % 14) / 20));
 
 function getCropFrame(meta: JobRecord['source_video_meta'], cropCenterX: number, cropCenterY: number) {
   const width = meta?.width ?? 16;
@@ -71,7 +72,25 @@ function cropCenterFromPointer(meta: JobRecord['source_video_meta'], rect: DOMRe
   };
 }
 
-const WAVEFORM_BARS = Array.from({ length: 38 }, (_, i) => 4 + ((i * 17) % 14));
+function buildWaveformBars(audioBuffer: AudioBuffer, barsCount = 120) {
+  const channelData = audioBuffer.getChannelData(0);
+  const blockSize = Math.max(1, Math.floor(channelData.length / barsCount));
+  const peaks: number[] = [];
+
+  for (let i = 0; i < barsCount; i += 1) {
+    const start = i * blockSize;
+    const end = Math.min(channelData.length, start + blockSize);
+    let peak = 0;
+    for (let j = start; j < end; j += 1) {
+      const value = Math.abs(channelData[j]);
+      if (value > peak) peak = value;
+    }
+    peaks.push(peak);
+  }
+
+  const maxPeak = Math.max(...peaks, 0.001);
+  return peaks.map((peak) => Math.max(0.08, peak / maxPeak));
+}
 
 export function ClipEditor(props: {
   job: JobRecord;
@@ -94,16 +113,20 @@ export function ClipEditor(props: {
   const [cropCenterX, setCropCenterX] = useState(clip?.crop_center_x ?? 0.5);
   const [cropCenterY, setCropCenterY] = useState(clip?.crop_center_y ?? 0.5);
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
+  const [waveformBars, setWaveformBars] = useState<number[]>(FALLBACK_WAVEFORM_BARS);
   const [saving, setSaving] = useState(false);
-  const [drag, setDrag] = useState<'start' | 'end' | null>(null);
+  const [drag, setDrag] = useState<'start' | 'end' | 'range' | null>(null);
   const [playing, setPlaying] = useState(false);
   const [cropModalOpen, setCropModalOpen] = useState(false);
   const [cropModalTime, setCropModalTime] = useState(clip?.start ?? 0);
   const [cropModalDragging, setCropModalDragging] = useState(false);
   const startRef = useRef(start);
   const endRef = useRef(end);
+  const rangeDragOffsetRef = useRef(0);
+  const rangePlayheadOffsetRef = useRef(0);
   startRef.current = start;
   endRef.current = end;
+  const src = job.source_video_url ? artifactUrl(job.source_video_url) : '';
   const sourceMeta = job.source_video_meta;
   const cropFrame = getCropFrame(sourceMeta, cropCenterX, cropCenterY);
 
@@ -151,37 +174,43 @@ export function ClipEditor(props: {
   }, [job.id]);
 
   useEffect(() => {
+    let cancelled = false;
+
+    const run = async () => {
+      try {
+        const response = await fetch(src);
+        if (!response.ok) throw new Error(`Waveform unavailable (${response.status})`);
+        const bytes = await response.arrayBuffer();
+        const AudioContextCtor = window.AudioContext || (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioContextCtor) throw new Error('AudioContext unsupported');
+        const context = new AudioContextCtor();
+        try {
+          const buffer = await context.decodeAudioData(bytes.slice(0));
+          if (!cancelled) {
+            setWaveformBars(buildWaveformBars(buffer));
+          }
+        } finally {
+          void context.close();
+        }
+      } catch {
+        if (!cancelled) setWaveformBars(FALLBACK_WAVEFORM_BARS);
+      }
+    };
+
+    void run();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [src]);
+
+  useEffect(() => {
     if (renderState.status !== 'running' || renderState.clip_index !== clipIndex) return;
     const id = window.setInterval(() => {
       fetchJob(job.id).then(onJobUpdated).catch(() => {});
     }, 1200);
     return () => window.clearInterval(id);
   }, [renderState.status, renderState.clip_index, clipIndex, job.id, onJobUpdated]);
-
-  useEffect(() => {
-    if (!drag || !duration) return;
-    const onMove = (e: PointerEvent) => {
-      const target = trackRef.current;
-      if (!target) return;
-      const rect = target.getBoundingClientRect();
-      const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-      const t = ratio * duration;
-      if (drag === 'start') {
-        const next = Math.min(Math.max(0, t), endRef.current - 0.25);
-        setStart(next);
-      } else {
-        const next = Math.max(Math.min(duration, t), startRef.current + 0.25);
-        setEnd(next);
-      }
-    };
-    const onUp = () => setDrag(null);
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-    };
-  }, [drag, duration]);
 
   useEffect(() => {
     if (!cropModalDragging || !cropModalFrameRef.current) return;
@@ -221,6 +250,41 @@ export function ClipEditor(props: {
     if (source) source.currentTime = t;
     setPlayhead(t);
   }, []);
+
+  useEffect(() => {
+    if (!drag || !duration) return;
+    const onMove = (e: PointerEvent) => {
+      const target = trackRef.current;
+      if (!target) return;
+      const rect = target.getBoundingClientRect();
+      const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      const t = ratio * duration;
+      if (drag === 'start') {
+        const next = Math.min(Math.max(0, t), endRef.current - 0.25);
+        setStart(next);
+      } else if (drag === 'end') {
+        const next = Math.max(Math.min(duration, t), startRef.current + 0.25);
+        setEnd(next);
+      } else {
+        const clipDuration = endRef.current - startRef.current;
+        const nextStart = Math.min(
+          Math.max(0, t - rangeDragOffsetRef.current),
+          Math.max(0, duration - clipDuration),
+        );
+        const nextEnd = nextStart + clipDuration;
+        setStart(nextStart);
+        setEnd(nextEnd);
+        seekToLocal(Math.min(nextEnd, Math.max(nextStart, nextStart + rangePlayheadOffsetRef.current)));
+      }
+    };
+    const onUp = () => setDrag(null);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+  }, [drag, duration, seekToLocal]);
 
   const onLoaded = () => {
     const preview = cropPreviewRef.current;
@@ -316,7 +380,6 @@ export function ClipEditor(props: {
     );
   }
 
-  const src = artifactUrl(job.source_video_url);
   const clipRenderBusy = renderState.status === 'running' && renderState.clip_index === clipIndex;
   const playPct = duration ? (playhead / duration) * 100 : 0;
   const rangeLeft = duration ? (start / duration) * 100 : 0;
@@ -573,15 +636,41 @@ export function ClipEditor(props: {
                 seekToLocal(ratio * duration);
               }}
             >
-              <div className="pointer-events-none absolute inset-0 flex items-center gap-1 px-4 opacity-20">
-                {WAVEFORM_BARS.map((h, i) => (
-                  <div key={i} className="waveform-bar bg-on-surface" style={{ height: `${h * 4}px` }} />
+              <div className="pointer-events-none absolute inset-0 flex items-center gap-[2px] px-3">
+                {waveformBars.map((bar, i) => (
+                  <div
+                    key={i}
+                    className="waveform-bar bg-on-surface/55"
+                    style={{ height: `${Math.max(10, Math.round(bar * 58))}px` }}
+                  />
                 ))}
               </div>
               <div
-                className="absolute inset-y-0 border-x-2 border-primary bg-primary-container/20"
+                className="absolute inset-y-0 border-x-2 border-primary bg-primary-container/18"
                 style={{ left: `${rangeLeft}%`, width: `${rangeWidth}%` }}
               >
+                <div
+                  className="absolute inset-[2px] cursor-grab rounded-[4px] border border-primary/15 bg-primary/8 active:cursor-grabbing"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    if (!trackRef.current || !duration) return;
+                    cropPreviewRef.current?.pause();
+                    videoRef.current?.pause();
+                    setPlaying(false);
+                    const rect = trackRef.current.getBoundingClientRect();
+                    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+                    const pointerTime = ratio * duration;
+                    rangeDragOffsetRef.current = pointerTime - startRef.current;
+                    rangePlayheadOffsetRef.current = Math.min(endRef.current - startRef.current, Math.max(0, playhead - startRef.current));
+                    setDrag('range');
+                  }}
+                >
+                  <div className="absolute inset-x-0 top-1 flex justify-center">
+                    <span className="rounded-full bg-black/35 px-2 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wide text-white/90">
+                      {formatSeconds(end - start)}
+                    </span>
+                  </div>
+                </div>
                 <div
                   className="absolute inset-y-0 z-[2] flex w-4 translate-x-[-50%] cursor-ew-resize flex-col items-center justify-center"
                   style={{ left: 0 }}
