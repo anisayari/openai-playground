@@ -1,0 +1,16 @@
+.DS_Store
+.env
+.env.local
+node_modules
+dist
+coverage
+__pycache__
+*.pyc
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.venv
+.run
+backend/data/jobs/*
+!backend/data/jobs/.gitkeep
+backend/data/app.db
