@@ -423,7 +423,6 @@ export function ClipEditor(props: {
                 className="absolute inset-0 z-0 h-full w-full object-cover"
                 src={src}
                 preload="metadata"
-                muted
                 onLoadedMetadata={onLoaded}
                 onTimeUpdate={onTimeUpdate}
                 onPlay={() => setPlaying(true)}
