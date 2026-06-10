@@ -19,8 +19,8 @@ function railButton(active: boolean) {
 export function ShellLayout(props: ShellLayoutProps) {
   const { pathname, onEditorNavigate, onNewProject, topBar, children, showSeparator = true } = props;
   const navigate = useNavigate();
-  const isCreate = pathname === '/creer' || pathname === '/pipeline' || pathname === '/';
-  const isProjects = pathname.startsWith('/projets');
+  const isCreate = pathname === '/create' || pathname === '/pipeline' || pathname === '/';
+  const isProjects = pathname.startsWith('/projects');
   const isEditor = pathname.startsWith('/editor');
 
   return (
@@ -30,17 +30,17 @@ export function ShellLayout(props: ShellLayoutProps) {
           <span className="material-symbols-outlined text-[22px]">content_cut</span>
         </div>
         <nav className="flex flex-1 flex-col items-center gap-1.5">
-          <NavLink to="/creer" end className={({ isActive }) => railButton(isActive)} title="Accueil">
+          <NavLink to="/create" end className={({ isActive }) => railButton(isActive)} title="Home">
             <span className="material-symbols-outlined text-[20px]">home</span>
           </NavLink>
-          <NavLink to="/projets" className={({ isActive }) => railButton(isActive)} title="Projets">
+          <NavLink to="/projects" className={({ isActive }) => railButton(isActive)} title="Projects">
             <span className="material-symbols-outlined text-[20px]">folder_open</span>
           </NavLink>
           <span className="my-3 h-px w-7 bg-white/[0.08]" />
-          <button type="button" onClick={onEditorNavigate} className={railButton(isEditor)} title="Éditeur">
+          <button type="button" onClick={onEditorNavigate} className={railButton(isEditor)} title="Editor">
             <span className="material-symbols-outlined text-[20px]">movie_edit</span>
           </button>
-          <NavLink to="/health" className={({ isActive }) => railButton(isActive)} title="État système">
+          <NavLink to="/health" className={({ isActive }) => railButton(isActive)} title="System status">
             <span className="material-symbols-outlined text-[20px]">health_and_safety</span>
           </NavLink>
         </nav>
@@ -54,10 +54,10 @@ export function ShellLayout(props: ShellLayoutProps) {
       </main>
 
       <nav className="fixed bottom-0 left-0 right-0 z-50 flex h-16 items-center justify-around border-t border-[#62e6ff]/10 bg-[#09111e] md:hidden">
-        <button type="button" onClick={() => navigate('/creer')} className={isCreate ? 'text-[#ff6b4a]' : 'text-white/45'}>
+        <button type="button" onClick={() => navigate('/create')} className={isCreate ? 'text-[#ff6b4a]' : 'text-white/45'}>
           <span className="material-symbols-outlined">home</span>
         </button>
-        <button type="button" onClick={() => navigate('/projets')} className={isProjects ? 'text-[#ff6b4a]' : 'text-white/45'}>
+        <button type="button" onClick={() => navigate('/projects')} className={isProjects ? 'text-[#ff6b4a]' : 'text-white/45'}>
           <span className="material-symbols-outlined">folder_open</span>
         </button>
         <button type="button" onClick={onNewProject} className="flex h-11 w-11 -translate-y-3 items-center justify-center rounded-full bg-[#ff6b4a] text-[#070b14]">

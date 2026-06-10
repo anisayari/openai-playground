@@ -134,7 +134,7 @@ const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
         className="image-editor"
         style={{ aspectRatio: `${dimensions.width} / ${dimensions.height}` }}
       >
-        <img src={source} alt="Image à modifier" draggable={false} />
+        <img src={source} alt="Image to edit" draggable={false} />
         <canvas
           ref={canvasRef}
           width={dimensions.width}
@@ -143,9 +143,9 @@ const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
           onPointerMove={continueStroke}
           onPointerUp={endStroke}
           onPointerCancel={endStroke}
-          aria-label="Peindre la zone à modifier"
+          aria-label="Paint the area to edit"
         />
-        <div className="editor-hint">Peignez uniquement la zone à modifier</div>
+        <div className="editor-hint">Paint only the area you want to edit</div>
       </div>
     );
   },

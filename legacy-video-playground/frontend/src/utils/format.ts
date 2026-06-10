@@ -27,7 +27,7 @@ export function formatBytes(value?: number | null) {
   return `${size.toFixed(size >= 10 || unit === 0 ? 0 : 1)} ${units[unit]}`;
 }
 
-/** Durée de pipeline (secondes) → texte court */
+/** Pipeline duration in seconds formatted as short text. */
 export function formatPipelineDuration(sec: number | null | undefined) {
   if (sec == null || Number.isNaN(sec)) return '—';
   if (sec < 60) return `${Math.round(sec)} s`;

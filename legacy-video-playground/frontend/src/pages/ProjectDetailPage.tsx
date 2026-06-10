@@ -130,37 +130,37 @@ export function ProjectDetailPage() {
     return (job?.clips ?? []).filter((clip) => `${clip.title} ${clip.reason} ${clip.transcript_excerpt}`.toLowerCase().includes(normalized));
   }, [job?.clips, query]);
 
-  if (loading) return <div className="flex flex-1 items-center justify-center bg-[#08090b] text-white/45">Chargement du projet…</div>;
-  if (!job) return <div className="flex flex-1 items-center justify-center bg-[#08090b] text-white/45">Projet introuvable.</div>;
+  if (loading) return <div className="flex flex-1 items-center justify-center bg-[#08090b] text-white/45">Loading project…</div>;
+  if (!job) return <div className="flex flex-1 items-center justify-center bg-[#08090b] text-white/45">Project not found.</div>;
 
   return (
     <div className="min-h-0 flex-1 overflow-auto bg-[#070b14] pb-16">
       <div className="sticky top-14 z-30 flex h-16 items-center justify-between border-b border-white/[0.07] bg-[#070b14]/95 px-6 backdrop-blur">
         <div className="flex min-w-0 items-center gap-4">
-          <Link to="/projets" className="material-symbols-outlined text-[20px] text-white/55">arrow_back</Link>
+          <Link to="/projects" className="material-symbols-outlined text-[20px] text-white/55">arrow_back</Link>
           <span className="material-symbols-outlined text-[18px] text-white/40">smart_display</span>
           <h1 className="max-w-[430px] truncate text-[13px] font-semibold text-white/65">{job.source_label}</h1>
         </div>
         <div className="relative hidden w-[500px] md:block">
           <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-[18px] text-white/35">search</span>
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Rechercher des mots-clés ou des moments…" className="h-10 w-full rounded-lg border border-white/[0.08] bg-white/[0.055] pl-10 pr-4 text-[12px] text-white outline-none placeholder:text-white/30 focus:border-white/20" />
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search keywords or moments…" className="h-10 w-full rounded-lg border border-white/[0.08] bg-white/[0.055] pl-10 pr-4 text-[12px] text-white outline-none placeholder:text-white/30 focus:border-white/20" />
         </div>
       </div>
 
       <div className="px-5 py-5 md:px-8">
         <div className="mb-7">
-          <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#62e6ff]">Sélection automatique</p>
+          <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#62e6ff]">Automatic selection</p>
           <h2 className="mt-2 text-[24px] font-extrabold tracking-tight text-white">Passages retenus</h2>
         </div>
         <p className="mb-7 text-[13px] font-semibold text-white/65">
-          Moments captivants détectés dans cette vidéo <span className="text-white/35">({clips.length})</span>
+          Compelling moments detected in this video <span className="text-white/35">({clips.length})</span>
         </p>
 
         {job.status === 'failed' && !clips.length ? (
           <div className="mx-auto flex min-h-[420px] max-w-2xl flex-col items-center justify-center text-center">
             <span className="material-symbols-outlined text-4xl text-[#ff6b4a]">error</span>
-            <h2 className="mt-4 text-[18px] font-bold text-white">Le traitement a échoué</h2>
-            <p className="mt-3 max-w-xl text-[12px] leading-5 text-white/48">{job.error || 'Erreur inconnue.'}</p>
+            <h2 className="mt-4 text-[18px] font-bold text-white">Processing failed</h2>
+            <p className="mt-3 max-w-xl text-[12px] leading-5 text-white/48">{job.error || 'Unknown error.'}</p>
             {retryError ? <p className="mt-3 text-[12px] text-red-300">{retryError}</p> : null}
             <div className="mt-6 flex flex-wrap justify-center gap-3">
               <button
@@ -174,15 +174,15 @@ export function ProjectDetailPage() {
                       setJob(record);
                       void refreshJobs();
                     })
-                    .catch((error: unknown) => setRetryError(error instanceof Error ? error.message : 'Relance impossible.'))
+                    .catch((error: unknown) => setRetryError(error instanceof Error ? error.message : 'Unable to restart processing.'))
                     .finally(() => setRetrying(false));
                 }}
                 className="rounded-full bg-[#ff6b4a] px-5 py-2.5 text-[12px] font-bold text-[#070b14] disabled:opacity-50"
               >
-                {retrying ? 'Relance…' : 'Relancer le traitement'}
+                {retrying ? 'Restarting…' : 'Restart processing'}
               </button>
               <a href={jobLogUrl(job.id)} target="_blank" rel="noreferrer" className="rounded-full border border-white/15 px-5 py-2.5 text-[12px] font-semibold text-white/70">
-                Ouvrir le journal
+                Open log
               </a>
             </div>
           </div>
@@ -190,8 +190,8 @@ export function ProjectDetailPage() {
           <div className="mx-auto flex min-h-[420px] max-w-lg flex-col items-center justify-center gap-4 text-center">
             <strong className="font-headline text-6xl font-black text-[#62e6ff]">{jobProgress(job)}%</strong>
             <div>
-              <h2 className="text-[16px] font-bold text-white">Analyse et découpage en cours</h2>
-              <p className="mt-1 text-[12px] text-white/40">{job.steps.find((step) => step.status === 'running')?.message ?? 'Préparation du traitement.'}</p>
+              <h2 className="text-[16px] font-bold text-white">Analysis and clip creation in progress</h2>
+              <p className="mt-1 text-[12px] text-white/40">{job.steps.find((step) => step.status === 'running')?.message ?? 'Preparing processing.'}</p>
             </div>
             <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-white/[0.07]">
               <div className="h-full rounded-full bg-[#ff6b4a] transition-[width] duration-500" style={{ width: `${jobProgress(job)}%` }} />
@@ -216,8 +216,8 @@ export function ProjectDetailPage() {
                   <div className="mt-3 flex items-center justify-between">
                     {score != null ? <strong className="text-[22px] font-black leading-none text-[#ff7c60]">{score}</strong> : <span className="text-[9px] font-bold uppercase tracking-[0.15em] text-white/30">Clip {clip.clip_index}</span>}
                     <div className="flex gap-3 text-white/55">
-                      {clip.output_url ? <a href={artifactUrl(clip.output_url)} download title="Télécharger"><span className="material-symbols-outlined text-[19px]">download</span></a> : null}
-                      <button type="button" title="Éditer" onClick={() => navigate(`/editor/${job.id}/${clip.clip_index}`)}><span className="material-symbols-outlined text-[19px]">content_cut</span></button>
+                      {clip.output_url ? <a href={artifactUrl(clip.output_url)} download title="Download"><span className="material-symbols-outlined text-[19px]">download</span></a> : null}
+                      <button type="button" title="Edit" onClick={() => navigate(`/editor/${job.id}/${clip.clip_index}`)}><span className="material-symbols-outlined text-[19px]">content_cut</span></button>
                     </div>
                   </div>
                   <h2 className="mt-2 line-clamp-2 text-[12px] font-bold leading-4 text-white">{clip.title}</h2>
@@ -230,7 +230,7 @@ export function ProjectDetailPage() {
 
       {selected ? (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/82 p-4 backdrop-blur-sm">
-          <button type="button" className="absolute inset-0" aria-label="Fermer" onClick={() => setSelected(null)} />
+          <button type="button" className="absolute inset-0" aria-label="Close" onClick={() => setSelected(null)} />
           <div className="relative z-[1] grid w-full max-w-[1050px] grid-cols-[300px_1fr] overflow-hidden rounded-[28px] border border-[#62e6ff]/15 bg-[#0b1220] shadow-[0_34px_140px_rgba(0,0,0,.75)]">
             <div className="relative aspect-[9/16] max-h-[640px] bg-black" style={{ containerType: 'size' }}>
               {job.source_video_url || selected.output_url ? (
@@ -254,7 +254,7 @@ export function ProjectDetailPage() {
                   }}
                 />
               ) : (
-                <div className="flex h-[520px] items-center justify-center text-[12px] text-white/35">Aperçu indisponible</div>
+                <div className="flex h-[520px] items-center justify-center text-[12px] text-white/35">Preview unavailable</div>
               )}
               {(() => {
                 const captions = normalizeCaptions(compositions[selected.clip_index]?.captions);
@@ -287,18 +287,18 @@ export function ProjectDetailPage() {
                   <h3 className="text-[13px] font-semibold text-white/70">Pourquoi ce passage</h3>
                   <p className="mt-6 text-[14px] leading-6 text-white/62">
                     [{formatSeconds(selected.start)}–{formatSeconds(selected.end)}]<br />
-                    {selected.reason || 'Motif non fourni par le moteur de sélection.'}
+                    {selected.reason || 'No reason provided by the selection engine.'}
                   </p>
                   <p className="mt-5 text-[13px] leading-6 text-white/48">{selected.transcript_excerpt}</p>
                 </div>
               </div>
               <div className="mt-8 flex gap-3 border-t border-white/[0.08] pt-5">
                 <button type="button" onClick={() => navigate(`/editor/${job.id}/${selected.clip_index}`)} className="flex items-center gap-2 rounded-full bg-[#ff6b4a] px-5 py-2.5 text-[12px] font-bold text-[#070b14]">
-                  <span className="material-symbols-outlined text-[18px]">content_cut</span> Ouvrir dans l’éditeur
+                  <span className="material-symbols-outlined text-[18px]">content_cut</span> Open in editor
                 </button>
                 {selected.output_url ? (
                   <a href={artifactUrl(selected.output_url)} download className="flex items-center gap-2 rounded-full border border-white/15 px-5 py-2.5 text-[12px] font-semibold text-white/70">
-                    <span className="material-symbols-outlined text-[18px]">download</span> Télécharger
+                    <span className="material-symbols-outlined text-[18px]">download</span> Download
                   </a>
                 ) : null}
               </div>

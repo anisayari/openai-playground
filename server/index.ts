@@ -47,7 +47,7 @@ function getClient(req: Request, res: Response) {
   const apiKey = getApiKey(req, res);
   if (!apiKey) {
     const error = new Error(
-      "Ajoutez une clé API OpenAI valide dans les réglages.",
+      "Add a valid OpenAI API key in Settings.",
     );
     Object.assign(error, { status: 401 });
     throw error;
@@ -70,7 +70,7 @@ function cleanApiError(error: unknown) {
     return { status, message: error.message };
   }
 
-  return { status: 500, message: "Une erreur inconnue est survenue." };
+  return { status: 500, message: "An unknown error occurred." };
 }
 
 function imageRequestError(message: string) {
@@ -85,7 +85,7 @@ function normalizeImageSize(value: unknown) {
   const match = /^(\d+)x(\d+)$/.exec(size);
   if (!match) {
     throw imageRequestError(
-      "Les dimensions doivent utiliser le format largeurxhauteur.",
+      "Dimensions must use the widthxheight format.",
     );
   }
 
@@ -96,18 +96,18 @@ function normalizeImageSize(value: unknown) {
 
   if (width % 16 !== 0 || height % 16 !== 0) {
     throw imageRequestError(
-      "La largeur et la hauteur doivent être des multiples de 16.",
+      "Width and height must be multiples of 16.",
     );
   }
   if (Math.max(width, height) > 3840) {
-    throw imageRequestError("Chaque côté doit mesurer au maximum 3840 px.");
+    throw imageRequestError("Each side must be no larger than 3840 px.");
   }
   if (ratio > 3) {
-    throw imageRequestError("Le ratio maximal autorisé est de 3:1.");
+    throw imageRequestError("The maximum allowed aspect ratio is 3:1.");
   }
   if (pixels < 655_360 || pixels > 8_294_400) {
     throw imageRequestError(
-      "La surface doit contenir entre 655 360 et 8 294 400 pixels.",
+      "The image must contain between 655,360 and 8,294,400 pixels.",
     );
   }
 
@@ -162,7 +162,7 @@ app.post("/api/settings/key", async (req, res, next) => {
     const apiKey = String(req.body?.apiKey || "").trim();
     if (!apiKey.startsWith("sk-")) {
       return res.status(400).json({
-        error: "La clé doit commencer par sk-.",
+        error: "The key must start with sk-.",
       });
     }
 
@@ -173,7 +173,7 @@ app.post("/api/settings/key", async (req, res, next) => {
 
     res.json({
       ok: true,
-      message: "Clé valide et active pour cette session locale.",
+      message: "Valid key activated for this local session.",
       modelsVisible: models.data.length,
     });
   } catch (error) {
@@ -201,7 +201,7 @@ app.post("/api/chat", async (req, res, next) => {
     } = req.body ?? {};
 
     if (!String(message || "").trim()) {
-      return res.status(400).json({ error: "Le message est vide." });
+      return res.status(400).json({ error: "The message is empty." });
     }
 
     res.status(200);
@@ -215,7 +215,7 @@ app.post("/api/chat", async (req, res, next) => {
       input: String(message),
       instructions:
         String(instructions || "").trim() ||
-        "Tu es un assistant utile, précis et naturel. Réponds dans la langue de l'utilisateur.",
+        "You are a helpful, accurate, and natural assistant. Reply in the user's language.",
       previous_response_id: previousResponseId || undefined,
       stream: true,
       store: true,
@@ -240,7 +240,7 @@ app.post("/api/chat", async (req, res, next) => {
         res.write(
           `${JSON.stringify({
             type: "error",
-            error: event.message || "Erreur de streaming.",
+            error: event.message || "Streaming error.",
           })}\n`,
         );
       }
@@ -262,7 +262,7 @@ app.post("/api/chat", async (req, res, next) => {
 app.post("/api/voice", upload.single("audio"), async (req, res, next) => {
   try {
     if (!req.file) {
-      return res.status(400).json({ error: "Aucun enregistrement reçu." });
+      return res.status(400).json({ error: "No recording received." });
     }
 
     const client = getClient(req, res);
@@ -283,13 +283,13 @@ app.post("/api/voice", upload.single("audio"), async (req, res, next) => {
       input: transcription.text,
       previous_response_id: previousResponseId || undefined,
       instructions:
-        "Tu es un assistant vocal chaleureux et concis. Réponds naturellement dans la langue de l'utilisateur, avec des phrases faciles à écouter.",
+        "You are a warm and concise voice assistant. Reply naturally in the user's language with sentences that are easy to follow.",
       store: true,
     });
 
     const answer =
       response.output_text ||
-      "Je n'ai pas pu produire une réponse vocale cette fois-ci.";
+      "I could not produce a voice response this time.";
     const speech = await client.audio.speech.create({
       model: "gpt-4o-mini-tts",
       voice: voice as
@@ -308,7 +308,7 @@ app.post("/api/voice", upload.single("audio"), async (req, res, next) => {
         | "cedar",
       input: answer,
       instructions:
-        "Parle de façon naturelle, claire et chaleureuse. Respecte la langue du texte.",
+        "Speak naturally, clearly, and warmly. Use the language of the text.",
       response_format: "mp3",
     });
 
@@ -339,7 +339,7 @@ app.post("/api/images/generate", async (req, res, next) => {
     } = req.body ?? {};
 
     if (!String(prompt || "").trim()) {
-      return res.status(400).json({ error: "Le prompt image est vide." });
+      return res.status(400).json({ error: "The image prompt is empty." });
     }
 
     const normalizedFormat = normalizeImageFormat(outputFormat);
@@ -356,7 +356,7 @@ app.post("/api/images/generate", async (req, res, next) => {
     };
     const result = await client.images.generate(request);
     const image = result.data?.[0]?.b64_json;
-    if (!image) throw new Error("L'API n'a retourné aucune image.");
+    if (!image) throw new Error("The API did not return an image.");
 
     res.json({
       image,
@@ -382,12 +382,12 @@ app.post(
       const maskFile = files?.mask?.[0];
 
       if (!imageFile) {
-        return res.status(400).json({ error: "Ajoutez une image à modifier." });
+        return res.status(400).json({ error: "Add an image to edit." });
       }
 
       const prompt = String(req.body.prompt || "").trim();
       if (!prompt) {
-        return res.status(400).json({ error: "Décrivez la modification." });
+        return res.status(400).json({ error: "Describe the edit." });
       }
 
       const client = getClient(req, res);
@@ -420,7 +420,7 @@ app.post(
 
       const result = await client.images.edit(request);
       const image = result.data?.[0]?.b64_json;
-      if (!image) throw new Error("L'API n'a retourné aucune image modifiée.");
+      if (!image) throw new Error("The API did not return an edited image.");
 
       res.json({
         image,

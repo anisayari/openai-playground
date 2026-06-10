@@ -44,12 +44,12 @@ function AppLayout() {
     if (first?.clips?.[0]) {
       navigate(`/editor/${first.id}/${first.clips[0].clip_index}`);
     } else {
-      navigate('/projets');
+      navigate('/projects');
     }
   };
 
   const onNewProject = () => {
-    navigate('/creer');
+    navigate('/create');
   };
 
   if (editorMode) {
@@ -70,7 +70,7 @@ function AppLayout() {
         topBar={
           <TopAppBar
             variant={variant}
-            searchPlaceholder={location.pathname.startsWith('/projets') ? 'Rechercher un projet…' : 'Rechercher…'}
+            searchPlaceholder={location.pathname.startsWith('/projects') ? 'Search projects…' : 'Search…'}
             searchValue={search}
             onSearchChange={setSearch}
           />
@@ -90,14 +90,14 @@ export default function App() {
       <Routes>
         <Route path="/" element={<LandingPage />} />
         <Route element={<AppLayout />}>
-          <Route path="creer" element={<PipelinePage />} />
-          <Route path="pipeline" element={<Navigate to="/creer" replace />} />
-          <Route path="projets" element={<ProjectsGridPage />} />
-          <Route path="projets/:jobId" element={<ProjectDetailPage />} />
+          <Route path="create" element={<PipelinePage />} />
+          <Route path="pipeline" element={<Navigate to="/create" replace />} />
+          <Route path="projects" element={<ProjectsGridPage />} />
+          <Route path="projects/:jobId" element={<ProjectDetailPage />} />
           <Route path="editor/:jobId/:clipIndex" element={<EditorPage />} />
           <Route path="health" element={<HealthPage />} />
         </Route>
-        <Route path="*" element={<Navigate to="/creer" replace />} />
+        <Route path="*" element={<Navigate to="/create" replace />} />
       </Routes>
     </BrowserRouter>
   );

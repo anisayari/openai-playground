@@ -6,10 +6,10 @@ import type { HighlightProvider, JobRecord, ProviderDescriptor, TranscriptProvid
 import { jobProgress } from '../utils/progress';
 
 const SUPPORTED_FEATURES = [
-  ['auto_awesome', 'Détection des passages'],
-  ['closed_caption', 'Transcript synchronisé'],
-  ['crop_portrait', 'Recadrage vertical'],
-  ['layers', 'Calques image, vidéo et texte'],
+  ['auto_awesome', 'Highlight detection'],
+  ['closed_caption', 'Synchronized transcript'],
+  ['crop_portrait', 'Vertical reframing'],
+  ['layers', 'Image, video, and text layers'],
 ] as const;
 
 function ProjectThumbnail({ job }: { job: JobRecord }) {
@@ -64,7 +64,7 @@ export function PipelineForm(props: {
               max_clip_seconds: maxClipSeconds,
             })
           : await submitUpload((() => {
-              if (!uploadFile) throw new Error('Choisis une vidéo.');
+              if (!uploadFile) throw new Error('Choose a video.');
               const form = new FormData();
               form.append('file', uploadFile);
               form.append('transcript_providers', transcriptProviders.join(','));
@@ -78,7 +78,7 @@ export function PipelineForm(props: {
       onJobCreated(created.job_id);
     } catch (error) {
       setBusy(false);
-      onError(error instanceof Error ? error.message : 'Impossible de créer le projet.');
+      onError(error instanceof Error ? error.message : 'Unable to create the project.');
     }
   };
 
@@ -101,7 +101,7 @@ export function PipelineForm(props: {
                 setYoutubeUrl(event.target.value);
                 setSourceType('youtube');
               }}
-              placeholder="Collez un lien YouTube"
+              placeholder="Paste a YouTube link"
               className="min-w-0 flex-1 border-0 bg-transparent text-[13px] text-white outline-none placeholder:text-white/35"
             />
           </div>
@@ -120,7 +120,7 @@ export function PipelineForm(props: {
             <div className="mt-4 flex flex-wrap items-center gap-5 text-[12px] text-white/65">
               <button type="button" className="flex items-center gap-2 hover:text-white" onClick={() => fileInputRef.current?.click()}>
                 <span className="material-symbols-outlined text-[17px]">upload</span>
-                Choisir une vidéo locale
+                Choose a local video
               </button>
               {uploadFile ? <span className="ml-auto max-w-[240px] truncate text-white">{uploadFile.name}</span> : null}
             </div>
@@ -142,7 +142,7 @@ export function PipelineForm(props: {
             disabled={!canSubmit}
             className="mt-4 flex h-12 w-full items-center justify-center rounded-lg bg-[#ff6b4a] text-[14px] font-extrabold text-[#070b14] transition hover:bg-[#ff866b] disabled:cursor-not-allowed disabled:bg-white/20 disabled:text-white/40"
           >
-            {busy ? `${activeProgress}%` : 'Analyser et créer les clips'}
+            {busy ? `${activeProgress}%` : 'Analyze and create clips'}
           </button>
         </div>
 
@@ -158,24 +158,24 @@ export function PipelineForm(props: {
 
       <section className="relative z-[1] mx-auto mt-10 max-w-[900px] rounded-[24px] border border-white/[0.08] bg-[#0d1625] p-5">
         <div className="mb-5">
-          <h2 className="text-[14px] font-bold text-white">Réglages de découpe</h2>
-          <p className="mt-1 text-[11px] text-white/38">Ces paramètres sont transmis au pipeline local.</p>
+          <h2 className="text-[14px] font-bold text-white">Clip settings</h2>
+          <p className="mt-1 text-[11px] text-white/38">These settings are sent to the local pipeline.</p>
         </div>
         <div className="grid gap-4 md:grid-cols-3">
           <label className="dashboard-field">
-            <span>Moteur de sélection</span>
+            <span>Selection engine</span>
             <select value={highlightProvider} onChange={(event) => setHighlightProvider(event.target.value as HighlightProvider)}>
-              {highlightOptions.map((provider) => <option key={provider.id} value={provider.id} disabled={!provider.available}>{provider.label}{provider.available ? '' : ' · indisponible'}</option>)}
+              {highlightOptions.map((provider) => <option key={provider.id} value={provider.id} disabled={!provider.available}>{provider.label}{provider.available ? '' : ' · unavailable'}</option>)}
             </select>
           </label>
           <label className="dashboard-field">
-            <span>Nombre de clips</span>
+            <span>Number of clips</span>
             <select value={clipCount} onChange={(event) => setClipCount(Number(event.target.value))}>
               {[3, 5, 8, 10, 12].map((count) => <option key={count} value={count}>{count} clips</option>)}
             </select>
           </label>
           <label className="dashboard-field">
-            <span>Durée des clips</span>
+            <span>Clip duration</span>
             <select value={`${minClipSeconds}-${maxClipSeconds}`} onChange={(event) => {
               const [minimum, maximum] = event.target.value.split('-').map(Number);
               setMinClipSeconds(minimum);
@@ -192,17 +192,17 @@ export function PipelineForm(props: {
       <section className="relative z-[1] mx-auto mt-12 max-w-[1500px]">
         <div className="mb-5 flex items-center justify-between">
           <div>
-            <h2 className="text-[15px] font-bold text-white">Projets récents</h2>
-            <p className="mt-1 text-[11px] text-white/35">{jobs.length} projet(s) stocké(s) localement</p>
+            <h2 className="text-[15px] font-bold text-white">Recent projects</h2>
+            <p className="mt-1 text-[11px] text-white/35">{jobs.length} project(s) stored locally</p>
           </div>
-          <Link to="/projets" className="text-[11px] font-semibold text-[#62e6ff] hover:text-white">Voir tous les projets</Link>
+          <Link to="/projects" className="text-[11px] font-semibold text-[#62e6ff] hover:text-white">View all projects</Link>
         </div>
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {jobs.slice(0, 8).map((job) => (
-            <Link key={job.id} to={`/projets/${job.id}`} className="group min-w-0">
+            <Link key={job.id} to={`/projects/${job.id}`} className="group min-w-0">
               <div className="relative aspect-video overflow-hidden rounded-2xl border border-white/[0.08] bg-[#16181c]">
                 <ProjectThumbnail job={job} />
-                <span className="absolute right-2 top-2 rounded-full bg-[#070b14]/85 px-2.5 py-1 text-[9px] font-bold text-white">{job.status === 'completed' ? 'Terminé' : job.status}</span>
+                <span className="absolute right-2 top-2 rounded-full bg-[#070b14]/85 px-2.5 py-1 text-[9px] font-bold text-white">{job.status === 'completed' ? 'Completed' : job.status}</span>
                 {job.status === 'running' ? (
                   <span className="absolute left-3 bottom-3 flex items-center gap-2 rounded-full bg-[#070b14]/85 px-3 py-1.5 text-[10px] font-bold text-[#62e6ff]">
                     <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#62e6ff]" /> {jobProgress(job)}%
@@ -210,12 +210,12 @@ export function PipelineForm(props: {
                 ) : null}
               </div>
               <h3 className="mt-3 truncate text-[13px] font-bold text-white group-hover:underline">{job.source_label}</h3>
-              <p className="mt-1 text-[11px] text-white/40">{job.clips.length} clips · {job.source_type === 'youtube' ? 'YouTube' : 'Fichier local'}</p>
+              <p className="mt-1 text-[11px] text-white/40">{job.clips.length} clips · {job.source_type === 'youtube' ? 'YouTube' : 'Local file'}</p>
             </Link>
           ))}
           {!jobs.length ? (
             <div className="col-span-full rounded-xl border border-dashed border-white/[0.1] px-5 py-10 text-center text-[12px] text-white/40">
-              Ton premier projet apparaîtra ici après l’import.
+              Your first project will appear here after import.
             </div>
           ) : null}
         </div>

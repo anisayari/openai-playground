@@ -6,14 +6,14 @@ type TopAppBarProps = {
 };
 
 export function TopAppBar(props: TopAppBarProps) {
-  const { variant, searchPlaceholder = 'Rechercher...', searchValue, onSearchChange } = props;
+  const { variant, searchPlaceholder = 'Search...', searchValue, onSearchChange } = props;
   const title =
     variant === 'library'
-      ? 'Projets'
+      ? 'Projects'
       : variant === 'editor'
-        ? 'Éditeur'
+        ? 'Editor'
         : variant === 'health'
-          ? 'État du système'
+          ? 'System status'
           : 'Atelier';
   const showSearch = variant === 'library';
 
@@ -41,7 +41,7 @@ export function TopAppBar(props: TopAppBarProps) {
       </div>
       <div className="flex shrink-0 items-center gap-2 text-[11px] text-white/45">
         <span className="h-2 w-2 rounded-full bg-[#62e6ff]" />
-        Traitement local
+        Local processing
       </div>
     </header>
   );

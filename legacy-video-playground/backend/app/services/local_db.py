@@ -50,7 +50,7 @@ def init_db() -> None:
 
 
 def compute_pipeline_duration_seconds(record: JobRecord) -> float | None:
-    """Durée approximative du traitement (premier step démarré → dernière fin ou updated_at)."""
+    """Approximate processing duration from the first started step to the latest completion or update."""
     steps = record.steps or []
     starts = [s.started_at for s in steps if s.started_at]
     ends = [s.finished_at for s in steps if s.finished_at]
@@ -120,7 +120,7 @@ def list_job_ids_ordered() -> list[str]:
 
 
 def reindex_from_jobs_dir(jobs_dir: Path) -> None:
-    """Importe / met à jour l’index depuis les job.json existants."""
+    """Import or update the index from existing job.json files."""
     from app.utils.fs import read_json
     from app.models.schemas import JobRecord
 

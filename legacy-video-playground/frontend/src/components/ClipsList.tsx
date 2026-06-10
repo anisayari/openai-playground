@@ -63,8 +63,8 @@ export function ClipsList(props: { job: JobRecord; onOpenEditor: (jobId: string,
                 <span className="material-symbols-outlined animate-spin text-on-surface-variant">sync</span>
               </div>
               <div className="flex flex-col justify-center py-1">
-                <h5 className="text-sm font-bold text-on-surface">Découpe en cours</h5>
-                <span className="text-[11px] text-on-surface-variant">Les clips apparaîtront ici.</span>
+                <h5 className="text-sm font-bold text-on-surface">Creating clips</h5>
+                <span className="text-[11px] text-on-surface-variant">Clips will appear here.</span>
               </div>
             </div>
           </div>

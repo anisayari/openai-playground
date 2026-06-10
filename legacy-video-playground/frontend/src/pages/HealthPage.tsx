@@ -43,11 +43,11 @@ function statusLabel(status: HealthStatus | HealthReport['status']) {
     case 'ok':
       return 'OK';
     case 'ready':
-      return 'PRÊT';
+      return 'READY';
     case 'warn':
       return 'WARN';
     case 'error':
-      return 'ERREUR';
+      return 'ERROR';
     default:
       return 'SKIP';
   }
@@ -62,14 +62,14 @@ async function runSafeRouteChecks(report: HealthReport): Promise<RouteTestResult
       id: 'route_health',
       label: 'GET /health',
       status: backend.status === 'ok' ? 'ok' : 'warn',
-      detail: `Réponse: ${backend.status}`,
+      detail: `Response: ${backend.status}`,
     });
   } catch (err: unknown) {
     results.push({
       id: 'route_health',
       label: 'GET /health',
       status: 'error',
-      detail: err instanceof Error ? err.message : 'Échec du health backend.',
+      detail: err instanceof Error ? err.message : 'Backend health check failed.',
     });
   }
 
@@ -79,14 +79,14 @@ async function runSafeRouteChecks(report: HealthReport): Promise<RouteTestResult
       id: 'route_providers',
       label: 'GET /api/providers',
       status: 'ok',
-      detail: `${providers.length} provider(s) remonté(s).`,
+      detail: `${providers.length} provider(s) returned.`,
     });
   } catch (err: unknown) {
     results.push({
       id: 'route_providers',
       label: 'GET /api/providers',
       status: 'error',
-      detail: err instanceof Error ? err.message : 'Échec providers.',
+      detail: err instanceof Error ? err.message : 'Provider check failed.',
     });
   }
 
@@ -96,14 +96,14 @@ async function runSafeRouteChecks(report: HealthReport): Promise<RouteTestResult
       id: 'route_jobs',
       label: 'GET /api/jobs',
       status: 'ok',
-      detail: `${jobs.length} job(s) listé(s).`,
+      detail: `${jobs.length} job(s) listed.`,
     });
   } catch (err: unknown) {
     results.push({
       id: 'route_jobs',
       label: 'GET /api/jobs',
       status: 'error',
-      detail: err instanceof Error ? err.message : 'Échec liste jobs.',
+      detail: err instanceof Error ? err.message : 'Job list check failed.',
     });
   }
 
@@ -121,7 +121,7 @@ async function runSafeRouteChecks(report: HealthReport): Promise<RouteTestResult
         id: 'route_job_detail',
         label: 'GET /api/jobs/{job_id}',
         status: 'error',
-        detail: err instanceof Error ? err.message : 'Échec détail job.',
+        detail: err instanceof Error ? err.message : 'Job detail check failed.',
       });
     }
   } else {
@@ -129,7 +129,7 @@ async function runSafeRouteChecks(report: HealthReport): Promise<RouteTestResult
       id: 'route_job_detail',
       label: 'GET /api/jobs/{job_id}',
       status: 'skipped',
-      detail: 'Aucun job disponible pour un test réel.',
+      detail: 'No job is available for a live test.',
     });
   }
 
@@ -140,14 +140,14 @@ async function runSafeRouteChecks(report: HealthReport): Promise<RouteTestResult
         id: 'route_transcript',
         label: 'GET /api/jobs/{job_id}/transcript',
         status: 'ok',
-        detail: `${transcript.segments.length} segment(s) chargés.`,
+        detail: `${transcript.segments.length} segment(s) loaded.`,
       });
     } catch (err: unknown) {
       results.push({
         id: 'route_transcript',
         label: 'GET /api/jobs/{job_id}/transcript',
         status: 'error',
-        detail: err instanceof Error ? err.message : 'Échec transcript.',
+        detail: err instanceof Error ? err.message : 'Transcript check failed.',
       });
     }
   } else {
@@ -155,7 +155,7 @@ async function runSafeRouteChecks(report: HealthReport): Promise<RouteTestResult
       id: 'route_transcript',
       label: 'GET /api/jobs/{job_id}/transcript',
       status: 'skipped',
-      detail: 'Aucun transcript disponible.',
+      detail: 'No transcript is available.',
     });
   }
 
@@ -174,7 +174,7 @@ async function runFullRouteChecks(report: HealthReport): Promise<RouteTestResult
           id: 'route_patch_job',
           label: 'PATCH /api/jobs/{job_id}',
           status: 'skipped',
-          detail: 'Clip de test introuvable.',
+          detail: 'Test clip not found.',
         });
       } else {
         await patchJobClips(job.id, [
@@ -190,7 +190,7 @@ async function runFullRouteChecks(report: HealthReport): Promise<RouteTestResult
           id: 'route_patch_job',
           label: 'PATCH /api/jobs/{job_id}',
           status: 'ok',
-          detail: `Patch no-op validé sur le clip ${clip.clip_index}.`,
+          detail: `No-op patch validated on clip ${clip.clip_index}.`,
         });
       }
     } catch (err: unknown) {
@@ -198,7 +198,7 @@ async function runFullRouteChecks(report: HealthReport): Promise<RouteTestResult
         id: 'route_patch_job',
         label: 'PATCH /api/jobs/{job_id}',
         status: 'error',
-        detail: err instanceof Error ? err.message : 'Échec patch job.',
+        detail: err instanceof Error ? err.message : 'Job patch failed.',
       });
     }
 
@@ -208,14 +208,14 @@ async function runFullRouteChecks(report: HealthReport): Promise<RouteTestResult
         id: 'route_render_clip',
         label: 'POST /api/jobs/{job_id}/clips/{clip_index}/render',
         status: 'ok',
-        detail: `Rendu déclenché pour le clip ${report.samples.clip_index}.`,
+        detail: `Render started for clip ${report.samples.clip_index}.`,
       });
     } catch (err: unknown) {
       results.push({
         id: 'route_render_clip',
         label: 'POST /api/jobs/{job_id}/clips/{clip_index}/render',
         status: 'error',
-        detail: err instanceof Error ? err.message : 'Échec rendu clip.',
+        detail: err instanceof Error ? err.message : 'Clip render failed.',
       });
     }
   } else {
@@ -223,20 +223,20 @@ async function runFullRouteChecks(report: HealthReport): Promise<RouteTestResult
       id: 'route_patch_job',
       label: 'PATCH /api/jobs/{job_id}',
       status: 'skipped',
-      detail: 'Aucun clip disponible pour un patch réel.',
+      detail: 'No clip is available for a live patch.',
     });
     results.push({
       id: 'route_render_clip',
       label: 'POST /api/jobs/{job_id}/clips/{clip_index}/render',
       status: 'skipped',
-      detail: 'Aucun clip disponible pour un rendu réel.',
+      detail: 'No clip is available for a live render.',
     });
   }
 
   if (report.samples.source_video_url) {
     try {
       const sourceResponse = await fetch(artifactUrl(report.samples.source_video_url));
-      if (!sourceResponse.ok) throw new Error(`Téléchargement source impossible (${sourceResponse.status}).`);
+      if (!sourceResponse.ok) throw new Error(`Unable to download source (${sourceResponse.status}).`);
       const blob = await sourceResponse.blob();
       const form = new FormData();
       form.append('file', new File([blob], 'health-sample.mp4', { type: blob.type || 'video/mp4' }));
@@ -251,14 +251,14 @@ async function runFullRouteChecks(report: HealthReport): Promise<RouteTestResult
         id: 'route_upload_job',
         label: 'POST /api/jobs/upload',
         status: 'ok',
-        detail: `Job upload créé: ${created.job_id}`,
+        detail: `Upload job created: ${created.job_id}`,
       });
     } catch (err: unknown) {
       results.push({
         id: 'route_upload_job',
         label: 'POST /api/jobs/upload',
         status: 'error',
-        detail: err instanceof Error ? err.message : "Échec création job d'upload.",
+        detail: err instanceof Error ? err.message : 'Upload job creation failed.',
       });
     }
   } else {
@@ -266,7 +266,7 @@ async function runFullRouteChecks(report: HealthReport): Promise<RouteTestResult
       id: 'route_upload_job',
       label: 'POST /api/jobs/upload',
       status: 'skipped',
-      detail: 'Aucune source locale réutilisable.',
+      detail: 'No reusable local source is available.',
     });
   }
 
@@ -285,14 +285,14 @@ async function runFullRouteChecks(report: HealthReport): Promise<RouteTestResult
         id: 'route_youtube_job',
         label: 'POST /api/jobs/youtube',
         status: 'ok',
-        detail: `Job YouTube créé: ${created.job_id}`,
+        detail: `YouTube job created: ${created.job_id}`,
       });
     } catch (err: unknown) {
       results.push({
         id: 'route_youtube_job',
         label: 'POST /api/jobs/youtube',
         status: 'error',
-        detail: err instanceof Error ? err.message : 'Échec création job YouTube.',
+        detail: err instanceof Error ? err.message : 'YouTube job creation failed.',
       });
     }
   } else {
@@ -300,7 +300,7 @@ async function runFullRouteChecks(report: HealthReport): Promise<RouteTestResult
       id: 'route_youtube_job',
       label: 'POST /api/jobs/youtube',
       status: 'skipped',
-      detail: 'Aucune URL YouTube réutilisable.',
+      detail: 'No reusable YouTube URL is available.',
     });
   }
 
@@ -342,7 +342,7 @@ export function HealthPage() {
       setSafeBusy(true);
       setSafeTests(await runSafeRouteChecks(nextReport));
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Impossible de charger le rapport health.');
+      setError(err instanceof Error ? err.message : 'Unable to load the health report.');
     } finally {
       setLoading(false);
       setSafeBusy(false);
@@ -373,9 +373,9 @@ export function HealthPage() {
       setFullTests([
         {
           id: 'full_tests_error',
-          label: 'Tests complets',
+          label: 'Full tests',
           status: 'error',
-          detail: err instanceof Error ? err.message : 'Échec des tests complets.',
+          detail: err instanceof Error ? err.message : 'Full test suite failed.',
         },
       ]);
     } finally {
@@ -389,7 +389,7 @@ export function HealthPage() {
         <div>
           <h1 className="font-headline text-[15px] font-extrabold text-on-surface md:text-[16px]">Health</h1>
           <p className="text-[11px] text-on-surface-variant">
-            Vérification locale des routes, services et dépendances.
+            Local verification of routes, services, and dependencies.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -400,7 +400,7 @@ export function HealthPage() {
             className="flex items-center gap-1.5 rounded-md border border-outline-variant/15 bg-surface-container-lowest px-2.5 py-1.5 text-[12px] font-semibold text-on-surface transition-colors hover:bg-surface-container disabled:opacity-50"
           >
             <span className="material-symbols-outlined text-[18px]">refresh</span>
-            {reloading || loading ? '…' : 'Recharger'}
+            {reloading || loading ? '…' : 'Reload'}
           </button>
           <button
             type="button"
@@ -409,7 +409,7 @@ export function HealthPage() {
             className="flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-[12px] font-bold text-on-primary transition-opacity hover:opacity-90 disabled:opacity-50"
           >
             <span className="material-symbols-outlined text-[18px]">fact_check</span>
-            {fullBusy ? 'Tests…' : 'Tests complets'}
+            {fullBusy ? 'Testing…' : 'Full tests'}
           </button>
         </div>
       </div>
@@ -421,7 +421,7 @@ export function HealthPage() {
 
         {loading && !report ? (
           <div className="rounded-lg border border-outline-variant/15 bg-surface-container-lowest p-4 text-[12px] text-on-surface-variant">
-            Chargement du rapport health…
+            Loading the health report…
           </div>
         ) : null}
 
@@ -431,9 +431,9 @@ export function HealthPage() {
               <div className="rounded-lg border border-outline-variant/15 bg-surface-container-lowest p-3 shadow-sm lg:col-span-2">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <h2 className="text-[13px] font-bold text-on-surface">État global</h2>
+                    <h2 className="text-[13px] font-bold text-on-surface">Overall status</h2>
                     <p className="mt-1 text-[11px] text-on-surface-variant">
-                      Généré le {formatShortDate(report.generated_at)}
+                      Generated on {formatShortDate(report.generated_at)}
                     </p>
                   </div>
                   <span className={`shrink-0 rounded border px-2 py-1 text-[10px] font-bold uppercase ${tone(report.status)}`}>
@@ -446,18 +446,18 @@ export function HealthPage() {
                     <dd className="font-bold text-on-surface">{report.summary.jobs_total}</dd>
                   </div>
                   <div>
-                    <dt className="text-on-surface-variant">Avec clips</dt>
+                    <dt className="text-on-surface-variant">With clips</dt>
                     <dd className="font-bold text-on-surface">{report.summary.jobs_with_clips}</dd>
                   </div>
                   <div>
-                    <dt className="text-on-surface-variant">Avec transcript</dt>
+                    <dt className="text-on-surface-variant">With transcript</dt>
                     <dd className="font-bold text-on-surface">{report.summary.jobs_with_transcript}</dd>
                   </div>
                 </dl>
               </div>
 
               <div className="rounded-lg border border-outline-variant/15 bg-surface-container-lowest p-3 shadow-sm">
-                <h2 className="text-[13px] font-bold text-on-surface">Échantillon</h2>
+                <h2 className="text-[13px] font-bold text-on-surface">Sample</h2>
                 <div className="mt-2 space-y-1 text-[11px] text-on-surface-variant">
                   <p>job: <span className="font-mono text-on-surface">{report.samples.job_id ?? '—'}</span></p>
                   <p>clip: <span className="font-mono text-on-surface">{report.samples.clip_index ?? '—'}</span></p>
@@ -466,9 +466,9 @@ export function HealthPage() {
               </div>
 
               <div className="rounded-lg border border-outline-variant/15 bg-surface-container-lowest p-3 shadow-sm">
-                <h2 className="text-[13px] font-bold text-on-surface">Tests complets</h2>
+                <h2 className="text-[13px] font-bold text-on-surface">Full tests</h2>
                 <p className="mt-2 text-[11px] leading-snug text-on-surface-variant">
-                  Déclenche de vrais appels `POST` et `PATCH`, crée des jobs et peut relancer un rendu clip.
+                  Runs real `POST` and `PATCH` calls, creates jobs, and can restart a clip render.
                 </p>
               </div>
             </div>
@@ -487,14 +487,14 @@ export function HealthPage() {
 
             <section className="space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-[13px] font-bold text-on-surface">Routes prêtes à tester</h2>
+                <h2 className="text-[13px] font-bold text-on-surface">Routes ready to test</h2>
                 <span className="text-[11px] text-on-surface-variant">{report.routes.length} route(s)</span>
               </div>
               <div className="overflow-hidden rounded-lg border border-outline-variant/15 bg-surface-container-lowest shadow-sm">
                 <div className="grid grid-cols-[72px_1fr_88px] gap-2 border-b border-outline-variant/10 px-3 py-2 text-[10px] font-bold uppercase tracking-wide text-on-surface-variant">
-                  <span>Méthode</span>
+                  <span>Method</span>
                   <span>Route</span>
-                  <span>État</span>
+                  <span>Status</span>
                 </div>
                 <div className="divide-y divide-outline-variant/10">
                   {report.routes.map((route) => (
@@ -540,12 +540,12 @@ export function HealthPage() {
 
               <div className="rounded-lg border border-outline-variant/15 bg-surface-container-lowest p-3 shadow-sm">
                 <div className="mb-2 flex items-center justify-between gap-2">
-                  <h2 className="text-[13px] font-bold text-on-surface">Résultats tests complets</h2>
-                  {fullBusy ? <span className="text-[11px] text-on-surface-variant">En cours…</span> : null}
+                  <h2 className="text-[13px] font-bold text-on-surface">Full test results</h2>
+                  {fullBusy ? <span className="text-[11px] text-on-surface-variant">Running…</span> : null}
                 </div>
                 <div className="space-y-2">
                   {!fullTests.length ? (
-                    <p className="text-[11px] text-on-surface-variant">Aucun test complet lancé pour le moment.</p>
+                    <p className="text-[11px] text-on-surface-variant">No full test has been run yet.</p>
                   ) : null}
                   {fullTests.map((item) => (
                     <div key={item.id} className="rounded-md border border-outline-variant/10 bg-surface px-2.5 py-2">

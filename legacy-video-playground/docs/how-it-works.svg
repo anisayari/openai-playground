@@ -32,35 +32,35 @@
   <rect x="44" y="44" width="1312" height="772" rx="30" fill="#FFFFFF" filter="url(#shadow)"/>
 
   <text x="88" y="120" fill="#0F172A" font-family="Arial, sans-serif" font-size="40" font-weight="700">
-    OpenAI Playground · Vue d'ensemble du pipeline
+    OpenAI Playground · Pipeline overview
   </text>
   <text x="88" y="160" fill="#475569" font-family="Arial, sans-serif" font-size="22">
-    De la vidéo source jusqu'aux clips MP4 générés automatiquement
+    From source video to automatically generated MP4 clips
   </text>
 
   <rect x="88" y="220" width="260" height="170" rx="24" fill="url(#cardA)"/>
-  <text x="116" y="276" fill="#FFF7ED" font-family="Arial, sans-serif" font-size="22" font-weight="700">1. Source vidéo</text>
-  <text x="116" y="314" fill="white" font-family="Arial, sans-serif" font-size="18">YouTube ou upload local</text>
-  <text x="116" y="344" fill="white" font-family="Arial, sans-serif" font-size="18">Téléchargement via yt-dlp</text>
-  <text x="116" y="374" fill="white" font-family="Arial, sans-serif" font-size="18">ou ingestion directe du fichier</text>
+  <text x="116" y="276" fill="#FFF7ED" font-family="Arial, sans-serif" font-size="22" font-weight="700">1. Source video</text>
+  <text x="116" y="314" fill="white" font-family="Arial, sans-serif" font-size="18">YouTube or local upload</text>
+  <text x="116" y="344" fill="white" font-family="Arial, sans-serif" font-size="18">Download with yt-dlp</text>
+  <text x="116" y="374" fill="white" font-family="Arial, sans-serif" font-size="18">or direct file ingestion</text>
 
   <rect x="404" y="220" width="260" height="170" rx="24" fill="url(#cardB)"/>
   <text x="432" y="276" fill="#EFF6FF" font-family="Arial, sans-serif" font-size="22" font-weight="700">2. Transcription</text>
-  <text x="432" y="314" fill="white" font-family="Arial, sans-serif" font-size="18">Extraction audio avec ffmpeg</text>
+  <text x="432" y="314" fill="white" font-family="Arial, sans-serif" font-size="18">Audio extraction with ffmpeg</text>
   <text x="432" y="344" fill="white" font-family="Arial, sans-serif" font-size="18">OpenAI Whisper</text>
-  <text x="432" y="374" fill="white" font-family="Arial, sans-serif" font-size="18">Découpage audio en blocs de 20 min</text>
+  <text x="432" y="374" fill="white" font-family="Arial, sans-serif" font-size="18">Split audio into 20-minute chunks</text>
 
   <rect x="720" y="220" width="260" height="170" rx="24" fill="url(#cardC)"/>
-  <text x="748" y="276" fill="#F0FDFA" font-family="Arial, sans-serif" font-size="22" font-weight="700">3. Analyse highlights</text>
-  <text x="748" y="314" fill="white" font-family="Arial, sans-serif" font-size="18">Scoring heuristique local</text>
-  <text x="748" y="344" fill="white" font-family="Arial, sans-serif" font-size="18">ou classement via OpenAI</text>
-  <text x="748" y="374" fill="white" font-family="Arial, sans-serif" font-size="18">ou Codex CLI</text>
+  <text x="748" y="276" fill="#F0FDFA" font-family="Arial, sans-serif" font-size="22" font-weight="700">3. Highlight analysis</text>
+  <text x="748" y="314" fill="white" font-family="Arial, sans-serif" font-size="18">Local heuristic scoring</text>
+  <text x="748" y="344" fill="white" font-family="Arial, sans-serif" font-size="18">or ranking with OpenAI</text>
+  <text x="748" y="374" fill="white" font-family="Arial, sans-serif" font-size="18">or Codex CLI</text>
 
   <rect x="1036" y="220" width="260" height="170" rx="24" fill="url(#cardD)"/>
-  <text x="1064" y="276" fill="#F5F3FF" font-family="Arial, sans-serif" font-size="22" font-weight="700">4. Export clips</text>
-  <text x="1064" y="314" fill="white" font-family="Arial, sans-serif" font-size="18">Découpe ffmpeg en MP4</text>
-  <text x="1064" y="344" fill="white" font-family="Arial, sans-serif" font-size="18">Sous-titres et compositions</text>
-  <text x="1064" y="374" fill="white" font-family="Arial, sans-serif" font-size="18">Aperçus et artefacts dans l'UI</text>
+  <text x="1064" y="276" fill="#F5F3FF" font-family="Arial, sans-serif" font-size="22" font-weight="700">4. Clip export</text>
+  <text x="1064" y="314" fill="white" font-family="Arial, sans-serif" font-size="18">FFmpeg MP4 rendering</text>
+  <text x="1064" y="344" fill="white" font-family="Arial, sans-serif" font-size="18">Captions and compositions</text>
+  <text x="1064" y="374" fill="white" font-family="Arial, sans-serif" font-size="18">Previews and artifacts in the UI</text>
 
   <path d="M348 306H390" stroke="#475569" stroke-width="3" stroke-linecap="round" marker-end="url(#arrow)"/>
   <path d="M664 306H706" stroke="#475569" stroke-width="3" stroke-linecap="round" marker-end="url(#arrow)"/>
@@ -69,23 +69,23 @@
   <rect x="88" y="470" width="1208" height="274" rx="28" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="2"/>
 
   <text x="124" y="528" fill="#0F172A" font-family="Arial, sans-serif" font-size="28" font-weight="700">
-    Interface et backend
+    Interface and backend
   </text>
 
   <rect x="124" y="570" width="320" height="126" rx="22" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
   <text x="152" y="616" fill="#0F172A" font-family="Arial, sans-serif" font-size="22" font-weight="700">Frontend React + Vite</text>
-  <text x="152" y="650" fill="#475569" font-family="Arial, sans-serif" font-size="18">Création, suivi, aperçu vertical,</text>
-  <text x="152" y="676" fill="#475569" font-family="Arial, sans-serif" font-size="18">éditeur et modèles de sous-titres</text>
+  <text x="152" y="650" fill="#475569" font-family="Arial, sans-serif" font-size="18">Creation, tracking, vertical preview,</text>
+  <text x="152" y="676" fill="#475569" font-family="Arial, sans-serif" font-size="18">editor, and caption templates</text>
 
   <rect x="540" y="570" width="340" height="126" rx="22" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
   <text x="568" y="616" fill="#0F172A" font-family="Arial, sans-serif" font-size="22" font-weight="700">API FastAPI</text>
-  <text x="568" y="650" fill="#475569" font-family="Arial, sans-serif" font-size="18">Routes `/api/jobs`, orchestration</text>
-  <text x="568" y="676" fill="#475569" font-family="Arial, sans-serif" font-size="18">des étapes et exposition des artefacts</text>
+  <text x="568" y="650" fill="#475569" font-family="Arial, sans-serif" font-size="18">`/api/jobs` routes and orchestration</text>
+  <text x="568" y="676" fill="#475569" font-family="Arial, sans-serif" font-size="18">steps and artifact delivery</text>
 
   <rect x="976" y="570" width="284" height="126" rx="22" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
-  <text x="1004" y="616" fill="#0F172A" font-family="Arial, sans-serif" font-size="22" font-weight="700">Stockage local</text>
+  <text x="1004" y="616" fill="#0F172A" font-family="Arial, sans-serif" font-size="22" font-weight="700">Local storage</text>
   <text x="1004" y="650" fill="#475569" font-family="Arial, sans-serif" font-size="18">`backend/data/jobs/&lt;id&gt;/`</text>
-  <text x="1004" y="676" fill="#475569" font-family="Arial, sans-serif" font-size="18">vidéo, audio, JSON, clips MP4</text>
+  <text x="1004" y="676" fill="#475569" font-family="Arial, sans-serif" font-size="18">video, audio, JSON, MP4 clips</text>
 
   <path d="M444 633H520" stroke="#94A3B8" stroke-width="3" stroke-linecap="round" marker-end="url(#arrow)"/>
   <path d="M880 633H956" stroke="#94A3B8" stroke-width="3" stroke-linecap="round" marker-end="url(#arrow)"/>

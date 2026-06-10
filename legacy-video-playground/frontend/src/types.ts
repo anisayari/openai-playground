@@ -122,7 +122,7 @@ export type JobRecord = {
   progress_percent?: number;
   source_type: 'youtube' | 'upload';
   source_label: string;
-  /** Durée du pipeline côté serveur (s), si les étapes ont des horodatages */
+  /** Server-side pipeline duration in seconds when steps have timestamps. */
   pipeline_duration_seconds?: number | null;
   youtube_video_id?: string | null;
   /** Miniature YouTube (mqdefault) */

@@ -69,8 +69,8 @@ def run_command(
         hint = ""
         env_var = _executable_env_var(binary)
         if env_var:
-            hint = f" Configure {env_var} ou place l'exécutable dans .tools/ffmpeg."
-        raise CommandError(f"Commande introuvable: {binary}.{hint}")
+            hint = f" Configure {env_var} or place the executable in .tools/ffmpeg."
+        raise CommandError(f"Command not found: {binary}.{hint}")
     resolved_command[0] = executable
     command_preview = " ".join(
         [str(resolved_command[0]), *[str(argument)[:180] for argument in resolved_command[1:8]]]

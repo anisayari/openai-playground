@@ -15,9 +15,9 @@ import { CaptionOverlay } from './components/CaptionOverlay';
 import type { ClipComposition, CompositionItem, JobRecord, TranscriptSegment } from './types';
 
 const TOOL_ITEMS = [
-  ['closed_caption', 'Sous-titres'],
-  ['cloud_upload', 'Médias'],
-  ['title', 'Texte'],
+  ['closed_caption', 'Captions'],
+  ['cloud_upload', 'Media'],
+  ['title', 'Text'],
 ] as const;
 
 const WAVEFORM = Array.from({ length: 150 }, (_, index) => 12 + ((index * 31) % 42));
@@ -57,7 +57,7 @@ export function ClipEditor(props: {
   const [composition, setComposition] = useState<ClipComposition | null>(null);
   const [segments, setSegments] = useState<TranscriptSegment[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [activeTool, setActiveTool] = useState('Sous-titres');
+  const [activeTool, setActiveTool] = useState('Captions');
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
@@ -231,8 +231,8 @@ export function ClipEditor(props: {
     const next: CompositionItem = {
       id: `text-${job.id}-${clipIndex}-${textIdRef.current += 1}`,
       kind: 'text',
-      name: 'Texte',
-      text: 'Ton texte ici',
+      name: 'Text',
+      text: 'Your text here',
       start: playhead,
       duration: Math.min(4, duration - playhead),
       x: 0.15,
@@ -247,7 +247,7 @@ export function ClipEditor(props: {
     };
     setComposition({ ...composition, items: [...composition.items, next] });
     setSelectedId(next.id);
-    setActiveTool('Texte');
+    setActiveTool('Text');
   };
 
   const uploadMedia = async (file: File) => {
@@ -257,7 +257,7 @@ export function ClipEditor(props: {
       const item = await uploadCompositionMedia(job.id, clipIndex, file, playhead);
       setComposition({ ...composition, items: [...composition.items, item] });
       setSelectedId(item.id);
-      setActiveTool('Médias');
+      setActiveTool('Media');
     } catch {
       setSaveState('error');
     }
@@ -313,7 +313,7 @@ export function ClipEditor(props: {
   };
 
   if (!clip || !sourceUrl || !composition) {
-    return <div className="flex min-h-screen items-center justify-center bg-[#070b14] text-white/45">Chargement de l’éditeur…</div>;
+    return <div className="flex min-h-screen items-center justify-center bg-[#070b14] text-white/45">Loading the editor…</div>;
   }
 
   const visibleItems = composition.items.filter((item) => playhead >= item.start && playhead <= item.start + item.duration);
@@ -331,11 +331,11 @@ export function ClipEditor(props: {
         </div>
         <div className="flex items-center gap-2">
           <span className={`mr-2 text-[11px] ${saveState === 'error' ? 'text-red-300' : 'text-white/35'}`}>
-            {saveState === 'saving' ? 'Sauvegarde…' : saveState === 'error' ? 'Erreur de sauvegarde' : 'Sauvegardé'}
+            {saveState === 'saving' ? 'Saving…' : saveState === 'error' ? 'Save failed' : 'Saved'}
           </span>
-          <button type="button" onClick={persistAll} className="rounded-lg border border-white/[0.1] bg-white/[0.04] px-4 py-2 text-[12px] font-semibold text-white hover:bg-white/[0.08]">Sauvegarder</button>
+          <button type="button" onClick={persistAll} className="rounded-lg border border-white/[0.1] bg-white/[0.04] px-4 py-2 text-[12px] font-semibold text-white hover:bg-white/[0.08]">Save</button>
           <button type="button" onClick={exportVideo} disabled={exporting} className="rounded-lg bg-[#ff6b4a] px-5 py-2 text-[12px] font-extrabold text-[#070b14] hover:bg-[#ff866b] disabled:opacity-55">
-            {exporting ? 'Export…' : 'Exporter'}
+            {exporting ? 'Exporting…' : 'Export'}
           </button>
         </div>
       </header>
@@ -343,8 +343,8 @@ export function ClipEditor(props: {
       <div className="grid min-h-0 flex-1 grid-cols-[330px_1fr_88px]">
         <aside className="flex min-h-0 flex-col border-r border-[#62e6ff]/10 bg-[#09111e]">
           <div className="border-b border-white/[0.06] px-4 py-4">
-            <p className="text-[11px] font-bold text-white">Transcription</p>
-            <p className="mt-1 text-[10px] text-white/35">Cliquez sur une phrase pour déplacer la lecture.</p>
+            <p className="text-[11px] font-bold text-white">Transcript</p>
+            <p className="mt-1 text-[10px] text-white/35">Click a sentence to move the playhead.</p>
           </div>
           <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto px-4 py-3">
             {segments.filter((segment) => segment.end >= clip.start && segment.start <= clip.end).map((segment, index) => {
@@ -358,22 +358,22 @@ export function ClipEditor(props: {
                 </button>
               );
             })}
-            {!segments.length ? <p className="text-[12px] leading-6 text-white/40">{clip.transcript_excerpt || 'Transcription indisponible.'}</p> : null}
+            {!segments.length ? <p className="text-[12px] leading-6 text-white/40">{clip.transcript_excerpt || 'Transcript unavailable.'}</p> : null}
           </div>
 
           {captionsSelected ? (
             <div className="border-t border-[#62e6ff]/10 bg-[#0d1625] p-4">
               <div className="mb-3 flex items-center justify-between">
                 <div>
-                  <strong className="text-[12px]">Style des sous-titres</strong>
-                  <p className="mt-1 text-[9px] text-white/35">Cliquez-glissez le texte dans l’aperçu.</p>
+                  <strong className="text-[12px]">Caption style</strong>
+                  <p className="mt-1 text-[9px] text-white/35">Drag the text in the preview.</p>
                 </div>
                 <button
                   type="button"
                   onClick={() => updateCaptions({ enabled: !captions.enabled })}
                   className={`rounded-full px-2.5 py-1 text-[9px] font-bold ${captions.enabled ? 'bg-[#62e6ff]/12 text-[#62e6ff]' : 'bg-white/[0.06] text-white/35'}`}
                 >
-                  {captions.enabled ? 'Actifs' : 'Masqués'}
+                  {captions.enabled ? 'Visible' : 'Hidden'}
                 </button>
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -393,7 +393,7 @@ export function ClipEditor(props: {
                 ))}
               </div>
               <label className="editor-property mt-3">
-                <span>Taille {captions.font_size}px</span>
+                <span>Size {captions.font_size}px</span>
                 <input type="range" min="24" max="180" step="2" value={captions.font_size} onChange={(event) => updateCaptions({ font_size: Number(event.target.value) })} />
               </label>
             </div>
@@ -407,9 +407,9 @@ export function ClipEditor(props: {
                 <input value={selectedItem.text ?? ''} onChange={(event) => updateItem(selectedItem.id, { text: event.target.value })} className="mb-3 h-9 w-full rounded-md border border-white/[0.1] bg-white/[0.04] px-3 text-[11px] outline-none" />
               ) : null}
               <div className="grid grid-cols-2 gap-2">
-                <label className="editor-property"><span>Début</span><input type="number" step="0.1" value={Number(selectedItem.start.toFixed(2))} onChange={(event) => updateItem(selectedItem.id, { start: clamp(Number(event.target.value), 0, duration) })} /></label>
-                <label className="editor-property"><span>Durée</span><input type="number" step="0.1" value={Number(selectedItem.duration.toFixed(2))} onChange={(event) => updateItem(selectedItem.id, { duration: clamp(Number(event.target.value), 0.1, duration - selectedItem.start) })} /></label>
-                <label className="editor-property col-span-2"><span>Opacité {Math.round(selectedItem.opacity * 100)}%</span><input type="range" min="0" max="1" step="0.05" value={selectedItem.opacity} onChange={(event) => updateItem(selectedItem.id, { opacity: Number(event.target.value) })} /></label>
+                <label className="editor-property"><span>Start</span><input type="number" step="0.1" value={Number(selectedItem.start.toFixed(2))} onChange={(event) => updateItem(selectedItem.id, { start: clamp(Number(event.target.value), 0, duration) })} /></label>
+                <label className="editor-property"><span>Duration</span><input type="number" step="0.1" value={Number(selectedItem.duration.toFixed(2))} onChange={(event) => updateItem(selectedItem.id, { duration: clamp(Number(event.target.value), 0.1, duration - selectedItem.start) })} /></label>
+                <label className="editor-property col-span-2"><span>Opacity {Math.round(selectedItem.opacity * 100)}%</span><input type="range" min="0" max="1" step="0.05" value={selectedItem.opacity} onChange={(event) => updateItem(selectedItem.id, { opacity: Number(event.target.value) })} /></label>
               </div>
             </div>
           ) : null}
@@ -417,7 +417,7 @@ export function ClipEditor(props: {
 
         <main className="relative flex min-h-0 flex-col">
           <div className="flex h-12 shrink-0 items-center justify-center border-b border-white/[0.05] text-[10px] font-bold uppercase tracking-[0.18em] text-white/38">
-            Aperçu vertical · 1080 × 1920
+            Vertical preview · 1080 × 1920
           </div>
           <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#070b14] px-10 py-5">
             <div
@@ -542,7 +542,7 @@ export function ClipEditor(props: {
                   onPointerDown={(event) => {
                     event.stopPropagation();
                     setSelectedId(CAPTION_LAYER_ID);
-                    setActiveTool('Sous-titres');
+                    setActiveTool('Captions');
                     setDragState({
                       id: CAPTION_LAYER_ID,
                       mode: 'move',
@@ -557,7 +557,7 @@ export function ClipEditor(props: {
                     });
                   }}
                 >
-                  <CaptionOverlay text={caption || 'Votre sous-titre'} settings={captions} className="pointer-events-none" />
+                  <CaptionOverlay text={caption || 'Your caption'} settings={captions} className="pointer-events-none" />
                   {captionsSelected ? (
                     <>
                       <span className="absolute -left-1.5 -top-1.5 h-3 w-3 rounded-full border border-[#070b14] bg-[#62e6ff]" />
@@ -565,7 +565,7 @@ export function ClipEditor(props: {
                       <span className="absolute -bottom-1.5 -left-1.5 h-3 w-3 rounded-full border border-[#070b14] bg-[#62e6ff]" />
                       <button
                         type="button"
-                        aria-label="Redimensionner les sous-titres"
+                        aria-label="Resize captions"
                         className="absolute -bottom-2 -right-2 h-4 w-4 rounded-full border border-[#070b14] bg-[#62e6ff]"
                         onPointerDown={(event) => {
                           event.stopPropagation();
@@ -604,9 +604,9 @@ export function ClipEditor(props: {
               type="button"
               onClick={() => {
                 setActiveTool(label);
-                if (label === 'Médias') mediaInputRef.current?.click();
-                if (label === 'Texte') addText();
-                if (label === 'Sous-titres') {
+                if (label === 'Media') mediaInputRef.current?.click();
+                if (label === 'Text') addText();
+                if (label === 'Captions') {
                   setSelectedId(CAPTION_LAYER_ID);
                   if (!captions.enabled) updateCaptions({ enabled: true });
                 }
@@ -615,7 +615,7 @@ export function ClipEditor(props: {
             >
               <span className={`flex h-9 w-9 items-center justify-center rounded-xl ${activeTool === label ? 'bg-[#62e6ff]/10 ring-1 ring-[#62e6ff]/20' : ''}`}><span className="material-symbols-outlined text-[20px]">{icon}</span></span>
               <span>{label}</span>
-              {label === 'Sous-titres' ? <span className="text-[8px] text-white/30">{captionsVisible ? 'actifs' : 'masqués'}</span> : null}
+              {label === 'Captions' ? <span className="text-[8px] text-white/30">{captionsVisible ? 'visible' : 'hidden'}</span> : null}
             </button>
           ))}
           <input ref={mediaInputRef} type="file" accept="image/*,video/*" className="hidden" onChange={(event) => {
@@ -628,7 +628,7 @@ export function ClipEditor(props: {
 
       <section className="h-[238px] shrink-0 border-t border-[#62e6ff]/10 bg-[#09111e]">
         <div className="flex h-11 items-center justify-between border-b border-white/[0.06] px-5">
-          <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-white/40">Timeline multipiste</p>
+          <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-white/40">Multitrack timeline</p>
           <div className="flex items-center gap-3 text-white/50">
             <span className="material-symbols-outlined text-[18px]">zoom_out</span>
             <input type="range" min="0.75" max="2.5" step="0.25" value={timelineZoom} onChange={(event) => setTimelineZoom(Number(event.target.value))} className="w-24 accent-[#ff6b4a]" />
@@ -637,7 +637,7 @@ export function ClipEditor(props: {
         </div>
         <div className="grid h-[195px] grid-cols-[92px_1fr]">
           <div className="border-r border-white/[0.06] px-3 pt-8">
-            <button type="button" onClick={() => mediaInputRef.current?.click()} title="Ajouter une image ou une vidéo" className="flex h-12 w-full items-center justify-center rounded-lg border border-dashed border-[#62e6ff]/25 text-2xl text-[#62e6ff] hover:bg-[#62e6ff]/5">＋</button>
+            <button type="button" onClick={() => mediaInputRef.current?.click()} title="Add an image or video" className="flex h-12 w-full items-center justify-center rounded-lg border border-dashed border-[#62e6ff]/25 text-2xl text-[#62e6ff] hover:bg-[#62e6ff]/5">＋</button>
           </div>
           <div className="custom-scrollbar overflow-x-auto overflow-y-hidden px-3 pt-2">
             <div className="relative min-w-full" style={{ width: `${Math.max(100, timelineZoom * 100)}%` }} data-editor-timeline>
@@ -688,7 +688,7 @@ export function ClipEditor(props: {
               </div>
               <button
                 type="button"
-                aria-label="Tête de lecture"
+                aria-label="Playhead"
                 className="absolute bottom-0 top-0 z-50 w-px bg-[#ff6b4a]"
                 style={{ left: `${(playhead / duration) * 100}%` }}
                 onPointerDown={(event) => event.stopPropagation()}

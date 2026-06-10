@@ -54,7 +54,7 @@ if ($localFfmpeg -and $localFfprobe) {
 }
 
 if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue) -or -not (Get-Command ffprobe -ErrorAction SilentlyContinue)) {
-    throw "FFmpeg et FFprobe sont requis mais n'ont pas pu être installés ou détectés."
+    throw "FFmpeg and FFprobe are required but could not be installed or detected."
 }
 
 $backendProcess = Start-Process `

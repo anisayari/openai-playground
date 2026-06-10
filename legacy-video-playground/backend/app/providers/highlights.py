@@ -38,7 +38,7 @@ def build_candidate_windows(
         "wow",
         "attention",
         "secret",
-        "erreur",
+        "error",
         "risque",
         "argent",
         "ia",

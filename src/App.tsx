@@ -46,59 +46,59 @@ type ApiStatus = {
 
 const modeItems = [
   { id: "chat" as const, label: "Chat", icon: MessageSquareText },
-  { id: "voice" as const, label: "Parler", icon: Mic },
+  { id: "voice" as const, label: "Voice", icon: Mic },
   { id: "image" as const, label: "Images", icon: ImageIcon },
 ];
 
 const starterPrompts = [
-  "Explique-moi un sujet complexe simplement",
-  "Aide-moi à structurer une idée de produit",
-  "Écris un message professionnel et naturel",
+  "Explain a complex topic in simple terms",
+  "Help me structure a product idea",
+  "Write a professional, natural-sounding message",
 ];
 
 const voices = ["marin", "cedar", "coral", "alloy", "nova", "onyx"];
 
 const imageSizeOptions = [
-  { value: "auto", label: "Automatique" },
-  { value: "1024x1024", label: "1024 × 1024 · Carré" },
-  { value: "1536x1024", label: "1536 × 1024 · Paysage 3:2" },
+  { value: "auto", label: "Automatic" },
+  { value: "1024x1024", label: "1024 × 1024 · Square" },
+  { value: "1536x1024", label: "1536 × 1024 · Landscape 3:2" },
   { value: "1024x1536", label: "1024 × 1536 · Portrait 2:3" },
-  { value: "1536x864", label: "1536 × 864 · Écran 16:9" },
+  { value: "1536x864", label: "1536 × 864 · Widescreen 16:9" },
   { value: "864x1536", label: "864 × 1536 · Vertical 9:16" },
-  { value: "2048x2048", label: "2048 × 2048 · Carré 2K" },
-  { value: "2048x1152", label: "2048 × 1152 · Paysage 2K" },
+  { value: "2048x2048", label: "2048 × 2048 · 2K square" },
+  { value: "2048x1152", label: "2048 × 1152 · 2K landscape" },
   { value: "1152x2048", label: "1152 × 2048 · Portrait 2K" },
   { value: "2560x1440", label: "2560 × 1440 · QHD" },
-  { value: "1440x2560", label: "1440 × 2560 · QHD vertical" },
-  { value: "3840x2160", label: "3840 × 2160 · 4K paysage" },
+  { value: "1440x2560", label: "1440 × 2560 · Vertical QHD" },
+  { value: "3840x2160", label: "3840 × 2160 · 4K landscape" },
   { value: "2160x3840", label: "2160 × 3840 · 4K portrait" },
-  { value: "custom", label: "Dimensions personnalisées…" },
+  { value: "custom", label: "Custom dimensions…" },
 ];
 
 function validateImageSize(size: string) {
   if (size === "auto") return "";
   const match = /^(\d+)x(\d+)$/.exec(size);
-  if (!match) return "Utilisez le format largeur × hauteur.";
+  if (!match) return "Use the width × height format.";
   const width = Number(match[1]);
   const height = Number(match[2]);
   const pixels = width * height;
   const ratio = Math.max(width, height) / Math.min(width, height);
 
   if (width % 16 !== 0 || height % 16 !== 0) {
-    return "La largeur et la hauteur doivent être des multiples de 16.";
+    return "Width and height must be multiples of 16.";
   }
   if (Math.max(width, height) > 3840) {
-    return "Chaque côté doit mesurer au maximum 3840 px.";
+    return "Each side must be no larger than 3840 px.";
   }
-  if (ratio > 3) return "Le ratio maximal est de 3:1.";
+  if (ratio > 3) return "The maximum aspect ratio is 3:1.";
   if (pixels < 655_360 || pixels > 8_294_400) {
-    return "La surface doit contenir entre 655 360 et 8 294 400 pixels.";
+    return "The image must contain between 655,360 and 8,294,400 pixels.";
   }
   return "";
 }
 
 function imageSizeLabel(size: string) {
-  if (size === "auto") return "Format auto";
+  if (size === "auto") return "Auto format";
   const preset = imageSizeOptions.find((option) => option.value === size);
   return preset?.label.split(" · ")[1] || size.replace("x", " × ");
 }
@@ -106,9 +106,9 @@ function imageSizeLabel(size: string) {
 async function readError(response: Response) {
   try {
     const body = await response.json();
-    return body.error || "La requête a échoué.";
+    return body.error || "The request failed.";
   } catch {
-    return `La requête a échoué (${response.status}).`;
+    return `The request failed (${response.status}).`;
   }
 }
 
@@ -139,7 +139,7 @@ function App() {
   const [instructions, setInstructions] = useState(
     () =>
       localStorage.getItem("open-studio-instructions") ||
-      "Tu es un assistant utile, précis et naturel. Réponds dans la langue de l'utilisateur.",
+      "You are a helpful, accurate, and natural assistant. Reply in the user's language.",
   );
   const [voice, setVoice] = useState(
     () => localStorage.getItem("open-studio-voice") || "marin",
@@ -167,7 +167,7 @@ function App() {
   function requireKey() {
     if (status.configured) return true;
     setSettingsOpen(true);
-    setToast("Ajoutez d’abord votre clé API OpenAI.");
+    setToast("Add your OpenAI API key first.");
     return false;
   }
 
@@ -180,19 +180,19 @@ function App() {
           </div>
           <div className="brand-copy">
             <strong>Open Studio</strong>
-            <span>Playground local</span>
+            <span>Local playground</span>
           </div>
           <button
             className="icon-button sidebar-toggle"
             onClick={() => setSidebarOpen(false)}
-            aria-label="Réduire le menu"
+            aria-label="Collapse menu"
           >
             <PanelLeftClose size={18} />
           </button>
         </div>
 
-        <nav className="mode-nav" aria-label="Outils">
-          <span className="nav-label">OUTILS</span>
+        <nav className="mode-nav" aria-label="Tools">
+          <span className="nav-label">TOOLS</span>
           {modeItems.map((item) => {
             const Icon = item.icon;
             return (
@@ -226,14 +226,14 @@ function App() {
           />
           <span>
             <strong>
-              {status.configured ? "API connectée" : "Clé API requise"}
+              {status.configured ? "API connected" : "API key required"}
             </strong>
             <small>
               {status.source === "environment"
-                ? "Variable d’environnement"
+                ? "Environment variable"
                 : status.configured
-                  ? "Session locale active"
-                  : "Ouvrir les réglages"}
+                  ? "Local session active"
+                  : "Open settings"}
             </small>
           </span>
           <Settings size={17} />
@@ -245,7 +245,7 @@ function App() {
           <button
             className="icon-button menu-button"
             onClick={() => setSidebarOpen(true)}
-            aria-label="Ouvrir le menu"
+            aria-label="Open menu"
           >
             <Menu size={19} />
           </button>
@@ -254,8 +254,8 @@ function App() {
               {mode === "chat"
                 ? "Conversation"
                 : mode === "voice"
-                  ? "Conversation vocale"
-                  : "Studio image"}
+                  ? "Voice conversation"
+                  : "Image studio"}
             </span>
             <small>
               {mode === "image" ? "GPT Image 2" : model}
@@ -264,12 +264,12 @@ function App() {
           <div className="topbar-actions">
             <div className="model-badge">
               <span className="live-dot" />
-              {status.configured ? "Prêt" : "Non configuré"}
+              {status.configured ? "Ready" : "Not configured"}
             </div>
             <button
               className="icon-button"
               onClick={() => setSettingsOpen(true)}
-              aria-label="Réglages"
+              aria-label="Settings"
             >
               <SlidersHorizontal size={18} />
             </button>
@@ -322,7 +322,7 @@ function App() {
         })}
         <button onClick={() => setSettingsOpen(true)}>
           <Settings size={19} />
-          <span>Réglages</span>
+          <span>Settings</span>
         </button>
       </nav>
 
@@ -411,7 +411,7 @@ function ChatWorkspace({
         }),
       });
       if (!response.ok) throw new Error(await readError(response));
-      if (!response.body) throw new Error("Le flux de réponse est indisponible.");
+      if (!response.body) throw new Error("The response stream is unavailable.");
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -442,7 +442,7 @@ function ChatWorkspace({
       }
     } catch (caught) {
       const message =
-        caught instanceof Error ? caught.message : "Le chat a échoué.";
+        caught instanceof Error ? caught.message : "Chat failed.";
       setError(message);
       setMessages((current) =>
         current.filter((item) => item.id !== assistantId),
@@ -472,10 +472,10 @@ function ChatWorkspace({
             >
               <Sparkles size={28} />
             </motion.div>
-            <h1>Que voulez-vous explorer&nbsp;?</h1>
+            <h1>What would you like to explore?</h1>
             <p>
-              Écrivez une question, construisez une idée ou demandez une
-              analyse. La conversation garde son contexte.
+              Ask a question, develop an idea, or request an analysis. The
+              conversation keeps its context.
             </p>
             <div className="starter-list">
               {starterPrompts.map((prompt) => (
@@ -491,7 +491,7 @@ function ChatWorkspace({
             <div className="conversation-actions">
               <button className="quiet-button" onClick={resetChat}>
                 <Plus size={15} />
-                Nouvelle conversation
+                New conversation
               </button>
             </div>
             {messages.map((message) => (
@@ -500,7 +500,7 @@ function ChatWorkspace({
                 className={`message ${message.role}`}
               >
                 <div className="message-author">
-                  {message.role === "user" ? "Vous" : "Open Studio"}
+                  {message.role === "user" ? "You" : "Open Studio"}
                 </div>
                 <div className="message-content">
                   {message.role === "assistant" ? (
@@ -539,16 +539,16 @@ function ChatWorkspace({
                 sendMessage();
               }
             }}
-            placeholder="Envoyez un message…"
+            placeholder="Send a message…"
             rows={1}
           />
           <div className="composer-footer">
-            <span>Entrée pour envoyer · Maj + Entrée pour une ligne</span>
+            <span>Enter to send · Shift + Enter for a new line</span>
             <button
               className="send-button"
               onClick={() => sendMessage()}
               disabled={!input.trim() || loading}
-              aria-label="Envoyer"
+              aria-label="Send"
             >
               {loading ? (
                 <LoaderCircle className="spin" size={18} />
@@ -605,7 +605,7 @@ function VoiceWorkspace({
       setRecording(true);
       setError("");
     } catch {
-      setError("Le microphone est inaccessible. Autorisez-le dans le navigateur.");
+      setError("The microphone is unavailable. Allow access in your browser.");
     }
   }
 
@@ -644,7 +644,7 @@ function VoiceWorkspace({
       await audio.play().catch(() => undefined);
     } catch (caught) {
       setError(
-        caught instanceof Error ? caught.message : "La conversation a échoué.",
+        caught instanceof Error ? caught.message : "The conversation failed.",
       );
     } finally {
       setProcessing(false);
@@ -660,17 +660,17 @@ function VoiceWorkspace({
     <section className="voice-workspace">
       <div className="voice-stage">
         <div className="voice-heading">
-          <span className="eyebrow">MODE VOCAL</span>
+          <span className="eyebrow">VOICE MODE</span>
           <h1>
             {recording
-              ? "Je vous écoute"
+              ? "Listening"
               : processing
-                ? "Je prépare la réponse"
-                : "Appuyez, puis parlez"}
+                ? "Preparing the response"
+                : "Press, then speak"}
           </h1>
           <p>
-            Votre voix est transcrite, comprise puis lue avec une voix générée
-            par IA.
+            Your voice is transcribed, understood, and answered with an
+            AI-generated voice.
           </p>
         </div>
 
@@ -683,7 +683,7 @@ function VoiceWorkspace({
             className="mic-button"
             onClick={recording ? stopRecording : startRecording}
             disabled={processing}
-            aria-label={recording ? "Arrêter l'enregistrement" : "Parler"}
+            aria-label={recording ? "Stop recording" : "Speak"}
           >
             {processing ? (
               <LoaderCircle className="spin" size={30} />
@@ -702,10 +702,10 @@ function VoiceWorkspace({
 
         <span className="voice-action-label">
           {recording
-            ? "Appuyez pour terminer"
+            ? "Press to finish"
             : processing
-              ? "Transcription · Réponse · Synthèse"
-              : `Voix ${voice}`}
+              ? "Transcription · Response · Speech"
+              : `Voice ${voice}`}
         </span>
         {error && <div className="inline-error voice-error">{error}</div>}
       </div>
@@ -714,7 +714,7 @@ function VoiceWorkspace({
         <div className="panel-heading">
           <div>
             <span className="eyebrow">TRANSCRIPTION</span>
-            <h2>Échange en cours</h2>
+            <h2>Current conversation</h2>
           </div>
           {turns.length > 0 && (
             <button
@@ -723,7 +723,7 @@ function VoiceWorkspace({
                 setTurns([]);
                 setPreviousResponseId("");
               }}
-              aria-label="Effacer"
+              aria-label="Clear"
             >
               <Trash2 size={17} />
             </button>
@@ -732,14 +732,14 @@ function VoiceWorkspace({
         {turns.length === 0 ? (
           <div className="history-empty">
             <Volume2 size={22} />
-            <p>Les transcriptions et réponses apparaîtront ici.</p>
+            <p>Transcripts and responses will appear here.</p>
           </div>
         ) : (
           <div className="voice-turns">
             {turns.map((turn) => (
               <article key={turn.id} className="voice-turn">
                 <div>
-                  <span>Vous</span>
+                  <span>You</span>
                   <p>{turn.transcript}</p>
                 </div>
                 <div>
@@ -750,7 +750,7 @@ function VoiceWorkspace({
                     onClick={() => new Audio(turn.audio).play()}
                   >
                     <Play size={14} fill="currentColor" />
-                    Réécouter
+                    Replay
                   </button>
                 </div>
               </article>
@@ -798,7 +798,7 @@ function ImageWorkspace({
   function chooseFile(file?: File) {
     if (!file) return;
     if (!file.type.startsWith("image/")) {
-      setError("Choisissez un fichier image.");
+      setError("Choose an image file.");
       return;
     }
     const reader = new FileReader();
@@ -840,10 +840,10 @@ function ImageWorkspace({
       setSourceFile(
         await dataUrlToFile(image, `generation.${generatedExtension}`),
       );
-      setToast("Image générée. Vous pouvez maintenant la modifier.");
+      setToast("Image generated. You can now edit it.");
     } catch (caught) {
       setError(
-        caught instanceof Error ? caught.message : "La génération a échoué.",
+        caught instanceof Error ? caught.message : "Image generation failed.",
       );
     } finally {
       setLoading(false);
@@ -878,10 +878,10 @@ function ImageWorkspace({
       const image = `data:${data.mimeType};base64,${data.image}`;
       setResult(image);
       setResultFormat(outputFormat);
-      setToast("Modification terminée.");
+      setToast("Edit completed.");
     } catch (caught) {
       setError(
-        caught instanceof Error ? caught.message : "La modification a échoué.",
+        caught instanceof Error ? caught.message : "Image editing failed.",
       );
     } finally {
       setLoading(false);
@@ -896,7 +896,7 @@ function ImageWorkspace({
     );
     setResult("");
     editorRef.current?.clearMask();
-    setToast("Le résultat devient la nouvelle image source.");
+    setToast("The result is now the new source image.");
   }
 
   return (
@@ -909,14 +909,14 @@ function ImageWorkspace({
               onClick={() => setTab("generate")}
             >
               <WandSparkles size={16} />
-              Générer
+              Generate
             </button>
             <button
               className={tab === "edit" ? "active" : ""}
               onClick={() => setTab("edit")}
             >
               <Brush size={16} />
-              Modifier
+              Edit
             </button>
           </div>
           <div className="canvas-meta">
@@ -935,7 +935,7 @@ function ImageWorkspace({
           {tab === "edit" && source ? (
             <div className={`editor-layout ${result ? "with-result" : ""}`}>
               <div className="editor-pane">
-                <span className="image-caption">SOURCE + MASQUE</span>
+                <span className="image-caption">SOURCE + MASK</span>
                 <ImageEditor
                   ref={editorRef}
                   source={source}
@@ -948,8 +948,8 @@ function ImageWorkspace({
                   initial={{ opacity: 0, scale: 0.98 }}
                   animate={{ opacity: 1, scale: 1 }}
                 >
-                  <span className="image-caption">RÉSULTAT</span>
-                  <img src={result} alt="Résultat de la modification" />
+                  <span className="image-caption">RESULT</span>
+                  <img src={result} alt="Edited result" />
                 </motion.div>
               )}
             </div>
@@ -959,7 +959,7 @@ function ImageWorkspace({
               initial={{ opacity: 0, scale: 0.98 }}
               animate={{ opacity: 1, scale: 1 }}
             >
-              <img src={result} alt="Image générée" />
+              <img src={result} alt="Generated image" />
             </motion.div>
           ) : (
             <button
@@ -975,15 +975,15 @@ function ImageWorkspace({
               </div>
               <h2>
                 {tab === "generate"
-                  ? "Décrivez une image à créer"
-                  : "Déposez une image à modifier"}
+                  ? "Describe the image you want to create"
+                  : "Drop an image to edit"}
               </h2>
               <p>
                 {tab === "generate"
-                  ? "Le résultat apparaîtra ici et pourra être édité ensuite."
-                  : "PNG, JPEG ou WebP. Vous pourrez peindre la zone à changer."}
+                  ? "The result will appear here and can be edited afterward."
+                  : "PNG, JPEG, or WebP. Paint the area you want to change."}
               </p>
-              {tab === "edit" && <span>Choisir une image</span>}
+              {tab === "edit" && <span>Choose an image</span>}
             </button>
           )}
         </div>
@@ -1003,7 +1003,7 @@ function ImageWorkspace({
               onClick={() => fileInput.current?.click()}
             >
               <Upload size={15} />
-              Importer
+              Upload
             </button>
             {tab === "edit" && source && (
               <>
@@ -1022,7 +1022,7 @@ function ImageWorkspace({
                   onClick={() => editorRef.current?.clearMask()}
                 >
                   <RotateCcw size={15} />
-                  Effacer le masque
+                  Clear mask
                 </button>
               </>
             )}
@@ -1035,12 +1035,12 @@ function ImageWorkspace({
                   download={`open-studio-image.${downloadExtension}`}
                 >
                   <ArrowDownToLine size={15} />
-                  Télécharger
+                  Download
                 </a>
                 {tab === "edit" && (
                   <button className="quiet-button" onClick={useResultAsSource}>
                     <Check size={15} />
-                    Continuer sur ce résultat
+                    Continue with this result
                   </button>
                 )}
               </>
@@ -1053,10 +1053,10 @@ function ImageWorkspace({
         <div className="panel-heading">
           <div>
             <span className="eyebrow">
-              {tab === "generate" ? "CRÉATION" : "ÉDITION"}
+              {tab === "generate" ? "CREATE" : "EDIT"}
             </span>
             <h2>
-              {tab === "generate" ? "Nouvelle image" : "Modifier l’image"}
+              {tab === "generate" ? "New image" : "Edit image"}
             </h2>
           </div>
         </div>
@@ -1064,8 +1064,8 @@ function ImageWorkspace({
         <label className="field">
           <span>
             {tab === "generate"
-              ? "Décrivez votre image"
-              : "Que faut-il changer ?"}
+              ? "Describe your image"
+              : "What should change?"}
           </span>
           <textarea
             value={prompt}
@@ -1073,13 +1073,13 @@ function ImageWorkspace({
             rows={7}
             placeholder={
               tab === "generate"
-                ? "Une photographie éditoriale minimaliste d’une architecture futuriste au lever du jour…"
-                : "Remplacer le ciel par une fin de journée dorée, conserver le reste identique…"
+                ? "A minimalist editorial photograph of futuristic architecture at sunrise…"
+                : "Replace the sky with a golden sunset and keep everything else unchanged…"
             }
           />
           <small>
-            Soyez précis sur le sujet, le style, la lumière et ce qui doit rester
-            inchangé.
+            Be specific about the subject, style, lighting, and anything that
+            must remain unchanged.
           </small>
         </label>
 
@@ -1102,7 +1102,7 @@ function ImageWorkspace({
           <div className="custom-size-block">
             <div className="custom-size-grid">
               <label className="field">
-                <span>Largeur</span>
+                <span>Width</span>
                 <input
                   type="number"
                   min="16"
@@ -1116,7 +1116,7 @@ function ImageWorkspace({
               </label>
               <span className="dimension-separator">×</span>
               <label className="field">
-                <span>Hauteur</span>
+                <span>Height</span>
                 <input
                   type="number"
                   min="16"
@@ -1131,33 +1131,33 @@ function ImageWorkspace({
             </div>
             <small className={sizeError ? "constraint-error" : ""}>
               {sizeError ||
-                "Multiples de 16 · ratio maximal 3:1 · 8,29 Mpx maximum"}
+                "Multiples of 16 · maximum 3:1 ratio · 8.29 Mpx maximum"}
             </small>
           </div>
         )}
 
         <div className="control-grid">
           <label className="field">
-            <span>Qualité</span>
+            <span>Quality</span>
             <select
               value={quality}
               onChange={(event) => setQuality(event.target.value)}
             >
-              <option value="auto">Auto · recommandée</option>
-              <option value="low">Low · rapide</option>
-              <option value="medium">Medium · équilibrée</option>
-              <option value="high">High · maximale</option>
+              <option value="auto">Auto · recommended</option>
+              <option value="low">Low · fast</option>
+              <option value="medium">Medium · balanced</option>
+              <option value="high">High · maximum</option>
             </select>
             <ChevronDown className="select-icon" size={16} />
           </label>
           <label className="field">
-            <span>Fichier</span>
+            <span>File</span>
             <select
               value={outputFormat}
               onChange={(event) => setOutputFormat(event.target.value)}
             >
-              <option value="png">PNG · sans perte</option>
-              <option value="jpeg">JPEG · rapide</option>
+              <option value="png">PNG · lossless</option>
+              <option value="jpeg">JPEG · fast</option>
               <option value="webp">WebP · compact</option>
             </select>
             <ChevronDown className="select-icon" size={16} />
@@ -1166,12 +1166,12 @@ function ImageWorkspace({
 
         <div className="control-grid">
           <label className="field">
-            <span>Fond</span>
+            <span>Background</span>
             <select
               value={background}
               onChange={(event) => setBackground(event.target.value)}
             >
-              <option value="auto">Automatique</option>
+              <option value="auto">Automatic</option>
               <option value="opaque">Opaque</option>
             </select>
             <ChevronDown className="select-icon" size={16} />
@@ -1191,8 +1191,8 @@ function ImageWorkspace({
             />
             <small>
               {outputFormat === "png"
-                ? "Disponible pour JPEG et WebP"
-                : "0 à 100 selon le niveau souhaité"}
+                ? "Available for JPEG and WebP"
+                : "0 to 100 depending on the desired level"}
             </small>
           </div>
         </div>
@@ -1203,7 +1203,7 @@ function ImageWorkspace({
             onClick={() => fileInput.current?.click()}
           >
             <Upload size={17} />
-            Choisir l’image source
+            Choose source image
           </button>
         )}
 
@@ -1227,16 +1227,16 @@ function ImageWorkspace({
             <Brush size={18} />
           )}
           {loading
-            ? "Création en cours…"
+            ? "Creating…"
             : tab === "generate"
-              ? "Générer l’image"
-              : "Appliquer la modification"}
+              ? "Generate image"
+              : "Apply edit"}
         </button>
 
         <p className="cost-note">
-          GPT Image 2 prend en charge les dimensions personnalisées jusqu’à
-          3840 px. Les sorties supérieures à 2560 × 1440 sont expérimentales et
-          les grandes images en qualité high peuvent coûter davantage.
+          GPT Image 2 supports custom dimensions up to 3840 px. Outputs above
+          2560 × 1440 are experimental, and large high-quality images may cost
+          more.
         </p>
       </aside>
     </section>
@@ -1284,10 +1284,10 @@ function SettingsPanel({
       if (!response.ok) throw new Error(await readError(response));
       setStatus({ configured: true, source: "session" });
       setApiKey("");
-      setToast("Clé API testée et activée.");
+      setToast("API key tested and activated.");
     } catch (caught) {
       setError(
-        caught instanceof Error ? caught.message : "La clé n’est pas valide.",
+        caught instanceof Error ? caught.message : "The API key is invalid.",
       );
     } finally {
       setTesting(false);
@@ -1298,7 +1298,7 @@ function SettingsPanel({
     await fetch("/api/settings/key", { method: "DELETE" });
     const response = await fetch("/api/settings/status");
     setStatus(await response.json());
-    setToast("Clé de session supprimée.");
+    setToast("Session API key removed.");
   }
 
   return (
@@ -1309,7 +1309,7 @@ function SettingsPanel({
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        aria-label="Fermer les réglages"
+        aria-label="Close settings"
       />
       <motion.aside
         className="settings-panel"
@@ -1321,9 +1321,9 @@ function SettingsPanel({
         <div className="settings-header">
           <div>
             <span className="eyebrow">CONFIGURATION</span>
-            <h2>Réglages</h2>
+            <h2>Settings</h2>
           </div>
-          <button className="icon-button" onClick={close} aria-label="Fermer">
+          <button className="icon-button" onClick={close} aria-label="Close">
             <X size={19} />
           </button>
         </div>
@@ -1333,8 +1333,8 @@ function SettingsPanel({
             <div className="section-title">
               <KeyRound size={18} />
               <div>
-                <h3>Clé API OpenAI</h3>
-                <p>Conservée en mémoire sur le serveur local uniquement.</p>
+                <h3>OpenAI API key</h3>
+                <p>Stored only in the local server's memory.</p>
               </div>
             </div>
             <div
@@ -1343,21 +1343,21 @@ function SettingsPanel({
               <span className="status-dot connected" />
               <div>
                 <strong>
-                  {status.configured ? "Connexion active" : "Non configurée"}
+                  {status.configured ? "Connection active" : "Not configured"}
                 </strong>
                 <small>
                   {status.source === "environment"
-                    ? "Clé chargée depuis OPENAI_API_KEY"
+                    ? "Key loaded from OPENAI_API_KEY"
                     : status.source === "session"
-                      ? "Clé active jusqu’au redémarrage du serveur"
-                      : "Ajoutez une clé pour utiliser les outils"}
+                      ? "Key active until the server restarts"
+                      : "Add a key to use the tools"}
                 </small>
               </div>
             </div>
 
             <form onSubmit={saveKey}>
               <label className="field">
-                <span>Nouvelle clé</span>
+                <span>New key</span>
                 <input
                   type="password"
                   value={apiKey}
@@ -1378,7 +1378,7 @@ function SettingsPanel({
                   ) : (
                     <Check size={17} />
                   )}
-                  Tester et activer
+                  Test and activate
                 </button>
                 {status.source === "session" && (
                   <button
@@ -1386,7 +1386,7 @@ function SettingsPanel({
                     type="button"
                     onClick={removeKey}
                   >
-                    Retirer
+                    Remove
                   </button>
                 )}
               </div>
@@ -1397,7 +1397,7 @@ function SettingsPanel({
               target="_blank"
               rel="noreferrer"
             >
-              Créer ou gérer mes clés sur OpenAI
+              Create or manage my OpenAI keys
               <ArrowUp size={14} />
             </a>
           </section>
@@ -1406,12 +1406,12 @@ function SettingsPanel({
             <div className="section-title">
               <Sparkles size={18} />
               <div>
-                <h3>Modèle de conversation</h3>
-                <p>Utilisé par le chat et les réponses vocales.</p>
+                <h3>Conversation model</h3>
+                <p>Used for chat and voice responses.</p>
               </div>
             </div>
             <label className="field">
-              <span>Identifiant du modèle</span>
+              <span>Model ID</span>
               <input
                 value={model}
                 onChange={(event) => setModel(event.target.value)}
@@ -1419,7 +1419,7 @@ function SettingsPanel({
               />
             </label>
             <label className="field">
-              <span>Instructions du chat</span>
+              <span>Chat instructions</span>
               <textarea
                 rows={5}
                 value={instructions}
@@ -1432,8 +1432,8 @@ function SettingsPanel({
             <div className="section-title">
               <Volume2 size={18} />
               <div>
-                <h3>Voix de l’assistant</h3>
-                <p>La voix est synthétique et générée par IA.</p>
+                <h3>Assistant voice</h3>
+                <p>The voice is synthetic and AI-generated.</p>
               </div>
             </div>
             <div className="voice-options">

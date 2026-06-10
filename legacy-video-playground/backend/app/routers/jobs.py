@@ -188,18 +188,18 @@ def patch_job(job_id: str, body: JobPatch):
 
     meta = dict(record.metadata or {})
     if meta.get("clip_render", {}).get("status") == "running":
-        raise HTTPException(status_code=409, detail="Un rendu clip est déjà en cours.")
+        raise HTTPException(status_code=409, detail="A clip render is already running.")
 
     clips = list(record.clips)
     for patch in body.clips:
         idx = next((i for i, c in enumerate(clips) if c.clip_index == patch.clip_index), None)
         if idx is None:
-            raise HTTPException(status_code=404, detail=f"Clip {patch.clip_index} introuvable.")
+            raise HTTPException(status_code=404, detail=f"Clip {patch.clip_index} not found.")
         current = clips[idx]
         next_start = patch.start if patch.start is not None else current.start
         next_end = patch.end if patch.end is not None else current.end
         if next_end <= next_start:
-            raise HTTPException(status_code=400, detail="end doit être supérieur à start.")
+            raise HTTPException(status_code=400, detail="end must be greater than start.")
         update = {
             "start": next_start,
             "end": next_end,
@@ -223,11 +223,11 @@ def enqueue_clip_render(job_id: str, clip_index: int):
     if not record:
         raise HTTPException(status_code=404, detail="Job not found.")
     if not any(c.clip_index == clip_index for c in record.clips):
-        raise HTTPException(status_code=404, detail="Clip introuvable.")
+        raise HTTPException(status_code=404, detail="Clip not found.")
 
     meta = dict(record.metadata or {})
     if meta.get("clip_render", {}).get("status") == "running":
-        raise HTTPException(status_code=409, detail="Un rendu est déjà en cours.")
+        raise HTTPException(status_code=409, detail="A render is already running.")
 
     def _run() -> None:
         try:
@@ -243,7 +243,7 @@ def enqueue_clip_render(job_id: str, clip_index: int):
 def get_clip_composition(job_id: str, clip_index: int) -> ClipComposition:
     record = job_store.get(job_id)
     if not record or not any(c.clip_index == clip_index for c in record.clips):
-        raise HTTPException(status_code=404, detail="Clip introuvable.")
+        raise HTTPException(status_code=404, detail="Clip not found.")
     return load_composition(job_id, clip_index)
 
 
@@ -251,9 +251,9 @@ def get_clip_composition(job_id: str, clip_index: int) -> ClipComposition:
 def put_clip_composition(job_id: str, clip_index: int, body: ClipComposition) -> ClipComposition:
     record = job_store.get(job_id)
     if not record or not any(c.clip_index == clip_index for c in record.clips):
-        raise HTTPException(status_code=404, detail="Clip introuvable.")
+        raise HTTPException(status_code=404, detail="Clip not found.")
     if body.job_id != job_id or body.clip_index != clip_index:
-        raise HTTPException(status_code=400, detail="Composition incohérente.")
+        raise HTTPException(status_code=400, detail="Invalid composition.")
     for item in body.items:
         item.x = min(max(item.x, 0.0), 1.0)
         item.y = min(max(item.y, 0.0), 1.0)
@@ -279,10 +279,10 @@ async def upload_composition_media(
     record = job_store.get(job_id)
     clip = next((c for c in record.clips if c.clip_index == clip_index), None) if record else None
     if not clip:
-        raise HTTPException(status_code=404, detail="Clip introuvable.")
+        raise HTTPException(status_code=404, detail="Clip not found.")
     content = await file.read()
     if not content:
-        raise HTTPException(status_code=400, detail="Fichier vide.")
+        raise HTTPException(status_code=400, detail="Empty file.")
     content_type = file.content_type or ""
     suffix = Path(file.filename or "").suffix.lower()
     if content_type.startswith("image/") or suffix in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
@@ -290,7 +290,7 @@ async def upload_composition_media(
     elif content_type.startswith("video/") or suffix in {".mp4", ".mov", ".m4v", ".webm", ".avi"}:
         kind = "video"
     else:
-        raise HTTPException(status_code=400, detail="Formats image et vidéo uniquement.")
+        raise HTTPException(status_code=400, detail="Image and video formats only.")
     _, asset_url = save_media(job_id, clip_index, file.filename or f"media-{uuid.uuid4().hex}", content)
     composition = load_composition(job_id, clip_index)
     item = append_media_item(

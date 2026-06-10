@@ -36,7 +36,7 @@ export function EditorPage() {
   if (loading) {
     return (
       <div className="flex flex-1 items-center justify-center px-4 py-12 text-[13px] text-on-surface-variant">
-        Chargement de l’éditeur…
+        Loading the editor…
       </div>
     );
   }
@@ -44,9 +44,9 @@ export function EditorPage() {
   if (!job || !jobId) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 px-4 py-12">
-        <p className="text-[13px] text-on-surface-variant">Job introuvable.</p>
-        <button type="button" className="text-[12px] font-semibold text-primary underline" onClick={() => navigate('/projets')}>
-          Retour aux projets
+        <p className="text-[13px] text-on-surface-variant">Job not found.</p>
+        <button type="button" className="text-[12px] font-semibold text-primary underline" onClick={() => navigate('/projects')}>
+          Back to projects
         </button>
       </div>
     );
@@ -61,7 +61,7 @@ export function EditorPage() {
           setJob(j);
           void refreshJobs();
         }}
-        onCancel={() => navigate(jobId ? `/projets/${jobId}` : '/projets')}
+        onCancel={() => navigate(jobId ? `/projects/${jobId}` : '/projects')}
       />
     </div>
   );

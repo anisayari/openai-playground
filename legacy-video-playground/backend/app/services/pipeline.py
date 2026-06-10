@@ -524,13 +524,13 @@ def _render_clips(
 
 
 def render_single_clip_job(job_id: str, clip_index: int) -> None:
-    """Re-génère un clip MP4 à partir des timings courants du job (édition manuelle)."""
+    """Regenerate an MP4 clip from the job's current timings after manual editing."""
     record = _load(job_id)
     if not record.source_video_path:
-        raise RuntimeError("Aucune vidéo source pour ce job.")
+        raise RuntimeError("No source video is available for this job.")
     clip = next((c for c in record.clips if c.clip_index == clip_index), None)
     if not clip:
-        raise RuntimeError(f"Clip introuvable: {clip_index}")
+        raise RuntimeError(f"Clip not found: {clip_index}")
 
     video_path = Path(record.source_video_path)
     job_dir = settings.jobs_dir / job_id

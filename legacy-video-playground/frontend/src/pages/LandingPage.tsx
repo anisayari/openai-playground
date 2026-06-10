@@ -1,10 +1,10 @@
 import { Link } from 'react-router-dom';
 
 const CAPABILITIES = [
-  ['content_cut', 'Sélection de moments', 'Analyse du transcript et découpe automatique.'],
-  ['crop_portrait', 'Format vertical', 'Recadrage 9:16 prêt pour les shorts.'],
-  ['layers', 'Montage par calques', 'Images, vidéos et textes superposables.'],
-  ['download', 'Export local', 'Rendu MP4 sur la machine avec FFmpeg.'],
+  ['content_cut', 'Highlight selection', 'Transcript analysis and automatic clip creation.'],
+  ['crop_portrait', 'Vertical format', '9:16 cropping ready for short-form video.'],
+  ['layers', 'Layer-based editing', 'Stack images, videos, and text.'],
+  ['download', 'Local export', 'Render MP4 files locally with FFmpeg.'],
 ] as const;
 
 export function LandingPage() {
@@ -18,8 +18,8 @@ export function LandingPage() {
           </span>
           Cutline
         </Link>
-        <Link to="/creer" className="rounded-full border border-[#f5f0e8]/18 px-5 py-2.5 text-[12px] font-semibold transition hover:border-[#ff6b4a] hover:text-[#ff9a82]">
-          Ouvrir l’atelier
+        <Link to="/create" className="rounded-full border border-[#f5f0e8]/18 px-5 py-2.5 text-[12px] font-semibold transition hover:border-[#ff6b4a] hover:text-[#ff9a82]">
+          Open studio
         </Link>
       </header>
 
@@ -28,20 +28,20 @@ export function LandingPage() {
           <div className="relative z-10">
             <p className="mb-6 flex items-center gap-3 text-[11px] font-bold uppercase tracking-[0.24em] text-[#62e6ff]">
               <span className="h-px w-10 bg-[#62e6ff]" />
-              Studio vidéo local
+              Local video studio
             </p>
             <h1 className="max-w-[680px] font-headline text-[clamp(52px,6.5vw,104px)] font-extrabold leading-[0.9] tracking-[-0.04em] md:tracking-[-0.065em]">
-              Gardez le bon moment.
-              <span className="block text-[#ff6b4a]">Montez le reste.</span>
+              Keep the right moment.
+              <span className="block text-[#ff6b4a]">Edit everything else.</span>
             </h1>
             <p className="mt-8 max-w-[530px] text-[16px] leading-7 text-[#f5f0e8]/58">
-              Importez une vidéo longue, détectez ses meilleurs passages, puis composez vos formats verticaux avec vos propres images, vidéos et textes.
+              Import a long video, detect its best moments, then compose vertical videos with your own images, videos, and text.
             </p>
             <div className="mt-9 flex flex-wrap items-center gap-4">
-              <Link to="/creer" className="rounded-full bg-[#f5f0e8] px-7 py-3.5 text-[13px] font-extrabold text-[#070b14] transition hover:bg-[#ff9a82]">
-                Créer un projet
+              <Link to="/create" className="rounded-full bg-[#f5f0e8] px-7 py-3.5 text-[13px] font-extrabold text-[#070b14] transition hover:bg-[#ff9a82]">
+                Create a project
               </Link>
-              <span className="text-[11px] text-[#f5f0e8]/36">YouTube ou fichier local · export MP4</span>
+              <span className="text-[11px] text-[#f5f0e8]/36">YouTube or local file · MP4 export</span>
             </div>
           </div>
 
@@ -51,7 +51,7 @@ export function LandingPage() {
               <div className="absolute inset-x-0 top-0 h-[34%] bg-[radial-gradient(circle_at_65%_40%,#62e6ff55,transparent_58%)]" />
               <div className="absolute inset-x-[12%] top-[22%] aspect-video rounded-xl bg-[linear-gradient(135deg,#d2b28a,#203f4f_55%,#ff6b4a)]" />
               <div className="absolute bottom-[17%] left-[9%] right-[9%] text-center font-headline text-[clamp(17px,2vw,30px)] font-extrabold uppercase leading-[0.95]">
-                Une idée forte<br /><span className="text-[#62e6ff]">en quelques secondes</span>
+                One strong idea<br /><span className="text-[#62e6ff]">in just a few seconds</span>
               </div>
               <div className="absolute bottom-[6%] left-[10%] right-[10%] flex h-1.5 gap-1">
                 <span className="w-[34%] rounded-full bg-[#ff6b4a]" />
@@ -60,11 +60,11 @@ export function LandingPage() {
             </div>
             <div className="absolute right-[4%] top-[18%] w-[40%] rounded-3xl border border-white/10 bg-[#111b2c]/95 p-5 shadow-2xl backdrop-blur">
               <div className="flex items-center justify-between">
-                <span className="text-[10px] uppercase tracking-[0.18em] text-white/40">Sélection</span>
-                <span className="rounded-full bg-[#62e6ff]/12 px-2.5 py-1 text-[10px] font-bold text-[#62e6ff]">Prêt</span>
+                <span className="text-[10px] uppercase tracking-[0.18em] text-white/40">Selection</span>
+                <span className="rounded-full bg-[#62e6ff]/12 px-2.5 py-1 text-[10px] font-bold text-[#62e6ff]">Ready</span>
               </div>
               <div className="mt-5 space-y-3">
-                {[['00:12', 'Le contexte'], ['00:38', 'Le déclic'], ['01:04', 'La conclusion']].map(([time, title], index) => (
+                {[['00:12', 'The context'], ['00:38', 'The turning point'], ['01:04', 'The conclusion']].map(([time, title], index) => (
                   <div key={time} className={`flex items-center gap-3 rounded-xl p-3 ${index === 1 ? 'bg-[#ff6b4a] text-[#070b14]' : 'bg-white/[0.045]'}`}>
                     <span className="font-mono text-[10px] opacity-60">{time}</span>
                     <span className="text-[12px] font-bold">{title}</span>
@@ -84,7 +84,7 @@ export function LandingPage() {
 
         <section className="border-t border-white/[0.07] bg-[#0a101c] px-6 py-20 md:px-10">
           <div className="mx-auto max-w-[1350px]">
-            <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#ff9a82]">Ce qui fonctionne aujourd’hui</p>
+            <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[#ff9a82]">Available today</p>
             <div className="mt-9 grid gap-px overflow-hidden rounded-3xl border border-white/[0.08] bg-white/[0.08] md:grid-cols-4">
               {CAPABILITIES.map(([icon, title, detail]) => (
                 <article key={title} className="bg-[#0a101c] p-7">

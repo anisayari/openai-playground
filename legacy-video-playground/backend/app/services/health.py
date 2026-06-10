@@ -28,7 +28,7 @@ def _command_check(binary: str, version_args: list[str]) -> dict[str, Any]:
             "id": f"cmd_{binary}",
             "label": binary,
             "status": "error",
-            "detail": "Commande introuvable dans le PATH, la configuration ou .tools/ffmpeg.",
+            "detail": "Command not found in PATH, configuration, or .tools/ffmpeg.",
         }
 
     detail = path
@@ -105,7 +105,7 @@ def _provider_check() -> list[dict[str, Any]]:
             "label": "OpenAI",
             "status": "ok" if settings.openai_api_key else "warn",
             "detail": (
-                f"Clé configurée pour la transcription et les highlights ({settings.openai_highlight_model})."
+                f"API key configured for transcription and highlights ({settings.openai_highlight_model})."
                 if settings.openai_api_key
                 else "OPENAI_API_KEY absente."
             ),
@@ -145,9 +145,9 @@ def _video_probe_check() -> dict[str, Any]:
     if not sample or not sample.source_video_path:
         return {
             "id": "video_probe",
-            "label": "Probe vidéo",
+            "label": "Video probe",
             "status": "skipped",
-            "detail": "Aucune vidéo locale disponible pour un test ffprobe.",
+            "detail": "No local video is available for an ffprobe test.",
         }
 
     try:
@@ -155,20 +155,20 @@ def _video_probe_check() -> dict[str, Any]:
         if not meta:
             return {
                 "id": "video_probe",
-                "label": "Probe vidéo",
+                "label": "Video probe",
                 "status": "warn",
-                "detail": "ffprobe a répondu mais aucune piste vidéo n'a été détectée.",
+                "detail": "ffprobe responded, but no video stream was detected.",
             }
         return {
             "id": "video_probe",
-            "label": "Probe vidéo",
+            "label": "Video probe",
             "status": "ok",
             "detail": f"{meta['width']}x{meta['height']} · {round(float(meta['duration_seconds']), 1)}s",
         }
     except Exception as exc:  # noqa: BLE001
         return {
             "id": "video_probe",
-            "label": "Probe vidéo",
+            "label": "Video probe",
             "status": "error",
             "detail": str(exc),
         }
@@ -185,58 +185,58 @@ def _route_readiness(samples: dict[str, Any], jobs_total: int) -> list[dict[str,
     render_status = "ready" if can_update_clip else "skipped"
 
     return [
-        {"method": "GET", "path": "/health", "status": "ok", "detail": "Route de base disponible."},
-        {"method": "GET", "path": "/api/health/report", "status": "ok", "detail": "Rapport détaillé disponible."},
-        {"method": "GET", "path": "/api/providers", "status": "ok", "detail": "Liste des providers disponible."},
+        {"method": "GET", "path": "/health", "status": "ok", "detail": "Base route available."},
+        {"method": "GET", "path": "/api/health/report", "status": "ok", "detail": "Detailed report available."},
+        {"method": "GET", "path": "/api/providers", "status": "ok", "detail": "Provider list available."},
         {
             "method": "GET",
             "path": "/api/jobs",
             "status": "ok",
-            "detail": f"{jobs_total} job(s) indexé(s).",
+            "detail": f"{jobs_total} job(s) indexed.",
         },
         {
             "method": "GET",
             "path": "/api/jobs/{job_id}",
             "status": "ok" if samples.get("job_id") else "skipped",
-            "detail": "Job de démonstration trouvé." if samples.get("job_id") else "Aucun job disponible.",
+            "detail": "Sample job found." if samples.get("job_id") else "No job available.",
         },
         {
             "method": "GET",
             "path": "/api/jobs/{job_id}/transcript",
             "status": "ok" if samples.get("has_transcript") else "skipped",
-            "detail": "Transcript disponible." if samples.get("has_transcript") else "Aucun transcript exploitable.",
+            "detail": "Transcript available." if samples.get("has_transcript") else "No usable transcript.",
         },
         {
             "method": "PATCH",
             "path": "/api/jobs/{job_id}",
             "status": patch_status,
-            "detail": "Test no-op possible sur un clip existant."
+            "detail": "A no-op test can run on an existing clip."
             if can_update_clip
-            else "Aucun clip disponible pour un patch de vérification.",
+            else "No clip available for a verification patch.",
         },
         {
             "method": "POST",
             "path": "/api/jobs/{job_id}/clips/{clip_index}/render",
             "status": render_status,
-            "detail": "Un rendu de clip peut être déclenché."
+            "detail": "A clip render can be started."
             if can_update_clip
-            else "Aucun clip disponible pour un test de rendu.",
+            else "No clip available for a render test.",
         },
         {
             "method": "POST",
             "path": "/api/jobs/upload",
             "status": upload_status,
-            "detail": "Une vidéo source locale peut être réinjectée."
+            "detail": "A local source video can be submitted again."
             if can_upload_from_sample
-            else "Aucune source vidéo locale disponible pour un test d'upload.",
+            else "No local source video is available for an upload test.",
         },
         {
             "method": "POST",
             "path": "/api/jobs/youtube",
             "status": youtube_status,
-            "detail": "Une URL YouTube existante peut être rejouée."
+            "detail": "An existing YouTube URL can be submitted again."
             if can_reuse_youtube
-            else "Aucune URL YouTube disponible pour un test réel.",
+            else "No YouTube URL is available for a live test.",
         },
     ]
 
@@ -258,7 +258,7 @@ def build_health_report() -> dict[str, Any]:
             "id": "job_store",
             "label": "Index jobs",
             "status": "ok",
-            "detail": f"{len(jobs)} job(s) chargé(s) depuis le store local.",
+            "detail": f"{len(jobs)} job(s) loaded from local storage.",
         },
         *_provider_check(),
     ]

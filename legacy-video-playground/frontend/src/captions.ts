@@ -19,10 +19,10 @@ export const CAPTION_TEMPLATES: {
   sample: string;
   description: string;
 }[] = [
-  { id: 'impact', label: 'Impact', sample: 'MOMENT FORT', description: 'Majuscules et contour marqué' },
-  { id: 'karaoke', label: 'Karaoké', sample: 'Mot par mot', description: 'Accent coloré sur la fin' },
-  { id: 'box', label: 'Bloc', sample: 'À RETENIR', description: 'Cartouche très lisible' },
-  { id: 'minimal', label: 'Minimal', sample: 'Simple et net', description: 'Sous-titre discret' },
+  { id: 'impact', label: 'Impact', sample: 'KEY MOMENT', description: 'Uppercase with a strong outline' },
+  { id: 'karaoke', label: 'Karaoke', sample: 'Word by word', description: 'Colored emphasis on the ending' },
+  { id: 'box', label: 'Box', sample: 'REMEMBER THIS', description: 'Highly readable label' },
+  { id: 'minimal', label: 'Minimal', sample: 'Simple and clean', description: 'Subtle caption' },
 ];
 
 export function normalizeCaptions(captions?: Partial<CaptionSettings> | null): CaptionSettings {

@@ -64,7 +64,7 @@ class JobStore:
         return ensure_dir(self.settings.jobs_dir / job_id)
 
     def list_all(self) -> list[JobRecord]:
-        """Liste les jobs persistés, ordre SQLite (created_at DESC)."""
+        """List persisted jobs in SQLite order (created_at DESC)."""
         from app.services.local_db import list_job_ids_ordered, reindex_from_jobs_dir
 
         ids = list_job_ids_ordered()
