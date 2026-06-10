@@ -18,7 +18,6 @@ export function EditorPage() {
   useEffect(() => {
     if (!jobId) return;
     let cancelled = false;
-    setLoading(true);
     fetchJob(jobId)
       .then((j) => {
         if (!cancelled) setJob(j);
@@ -54,7 +53,7 @@ export function EditorPage() {
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto px-3 py-2 md:px-4 md:py-3">
+    <div className="min-h-0 flex-1 overflow-hidden">
       <ClipEditor
         job={job}
         clipIndex={clipIndex}

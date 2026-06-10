@@ -241,7 +241,7 @@ async function runFullRouteChecks(report: HealthReport): Promise<RouteTestResult
       const form = new FormData();
       form.append('file', new File([blob], 'health-sample.mp4', { type: blob.type || 'video/mp4' }));
       form.append('transcript_providers', 'openai');
-      form.append('highlight_provider', 'heuristic');
+      form.append('highlight_provider', 'openai');
       form.append('highlight_model', '');
       form.append('clip_count', '1');
       form.append('min_clip_seconds', '10');
@@ -275,7 +275,7 @@ async function runFullRouteChecks(report: HealthReport): Promise<RouteTestResult
       const created = await submitYoutube({
         url: report.samples.youtube_url,
         transcript_providers: ['openai'],
-        highlight_provider: 'heuristic',
+        highlight_provider: 'openai',
         highlight_model: null,
         clip_count: 1,
         min_clip_seconds: 10,

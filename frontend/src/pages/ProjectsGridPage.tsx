@@ -4,6 +4,7 @@ import { artifactUrl } from '../api';
 import { useAppOutlet } from '../context/AppOutletContext';
 import type { JobRecord } from '../types';
 import { formatPipelineDuration, formatShortDate } from '../utils/format';
+import { jobProgress } from '../utils/progress';
 
 function statusClass(status: JobRecord['status']) {
   switch (status) {
@@ -88,7 +89,7 @@ export function ProjectsGridPage() {
                   <ProjectThumb job={job} />
                   {job.status === 'running' ? (
                     <div className="absolute inset-0 flex items-center justify-center bg-black/45">
-                      <span className="material-symbols-outlined animate-spin text-2xl text-white">sync</span>
+                      <strong className="font-headline text-3xl font-black text-[#62e6ff]">{jobProgress(job)}%</strong>
                     </div>
                   ) : null}
                   <span
@@ -107,7 +108,7 @@ export function ProjectsGridPage() {
                       <dd className="font-medium text-on-surface">{formatShortDate(job.created_at)}</dd>
                     </div>
                     <div>
-                      <dt className="text-on-surface-variant/80">Reels</dt>
+                      <dt className="text-on-surface-variant/80">Clips</dt>
                       <dd className="font-medium text-on-surface">{job.clips?.length ?? 0}</dd>
                     </div>
                     <div className="col-span-2">

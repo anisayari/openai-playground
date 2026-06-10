@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import shutil
 import sqlite3
 import subprocess
 from datetime import datetime, timezone
@@ -12,6 +11,7 @@ from app.core.config import get_settings
 from app.services.job_store import job_store
 from app.utils.fs import ensure_dir
 from app.utils.media import probe_video
+from app.utils.process import find_executable
 
 settings = get_settings()
 
@@ -22,19 +22,19 @@ def _status_rank(status: str) -> int:
 
 
 def _command_check(binary: str, version_args: list[str]) -> dict[str, Any]:
-    path = shutil.which(binary)
+    path = find_executable(binary)
     if not path:
         return {
             "id": f"cmd_{binary}",
             "label": binary,
             "status": "error",
-            "detail": "Commande introuvable dans le PATH.",
+            "detail": "Commande introuvable dans le PATH, la configuration ou .tools/ffmpeg.",
         }
 
     detail = path
     try:
         result = subprocess.run(
-            [binary, *version_args],
+            [path, *version_args],
             capture_output=True,
             text=True,
             timeout=5,
@@ -104,15 +104,11 @@ def _provider_check() -> list[dict[str, Any]]:
             "id": "provider_openai",
             "label": "OpenAI",
             "status": "ok" if settings.openai_api_key else "warn",
-            "detail": "OPENAI_API_KEY configurée." if settings.openai_api_key else "OPENAI_API_KEY absente.",
-        },
-        {
-            "id": "provider_openrouter",
-            "label": "OpenRouter",
-            "status": "ok" if settings.openrouter_api_key else "warn",
-            "detail": "OPENROUTER_API_KEY configurée."
-            if settings.openrouter_api_key
-            else "OPENROUTER_API_KEY absente.",
+            "detail": (
+                f"Clé configurée pour la transcription et les highlights ({settings.openai_highlight_model})."
+                if settings.openai_api_key
+                else "OPENAI_API_KEY absente."
+            ),
         },
     ]
 

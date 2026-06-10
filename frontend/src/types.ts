@@ -1,7 +1,7 @@
 export type JobStatus = 'queued' | 'running' | 'completed' | 'failed';
 
 export type TranscriptProvider = 'openai';
-export type HighlightProvider = 'heuristic' | 'openrouter' | 'codex_cli';
+export type HighlightProvider = 'openai' | 'heuristic' | 'codex_cli';
 
 export type ProviderDescriptor = {
   id: string;
@@ -53,6 +53,54 @@ export type ClipArtifact = {
   transcript_excerpt: string;
 };
 
+export type CompositionItemKind = 'image' | 'video' | 'text';
+
+export type CaptionTemplate = 'impact' | 'karaoke' | 'box' | 'minimal';
+
+export type CaptionSettings = {
+  enabled: boolean;
+  template: CaptionTemplate;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  font_size: number;
+  color: string;
+  accent_color: string;
+  background_color: string;
+};
+
+export type CompositionItem = {
+  id: string;
+  kind: CompositionItemKind;
+  name: string;
+  asset_url?: string | null;
+  text?: string | null;
+  start: number;
+  duration: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  z_index: number;
+  opacity: number;
+  volume: number;
+  rotation: number;
+  style: Record<string, string | number | boolean>;
+};
+
+export type ClipComposition = {
+  version: number;
+  job_id: string;
+  clip_index: number;
+  aspect_ratio: '9:16' | '1:1' | '16:9';
+  canvas_width: number;
+  canvas_height: number;
+  background: string;
+  captions: CaptionSettings;
+  items: CompositionItem[];
+};
+
 export type HighlightCandidate = {
   start: number;
   end: number;
@@ -71,6 +119,7 @@ export type ClipRenderMeta = {
 export type JobRecord = {
   id: string;
   status: JobStatus;
+  progress_percent?: number;
   source_type: 'youtube' | 'upload';
   source_label: string;
   /** Durée du pipeline côté serveur (s), si les étapes ont des horodatages */

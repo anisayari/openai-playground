@@ -1,32 +1,32 @@
 @import "tailwindcss";
 
 @theme {
-  --color-primary-container: #59f3c5;
-  --color-surface: #f5f6f7;
-  --color-on-primary-fixed: #004332;
-  --color-primary-dim: #005b46;
+  --color-primary-container: #ff6b4a;
+  --color-surface: #070b14;
+  --color-on-primary-fixed: #070b14;
+  --color-primary-dim: #ff866b;
   --color-secondary: #5c5b5b;
   --color-error: #b31b25;
-  --color-primary: #006851;
+  --color-primary: #ff6b4a;
   --color-tertiary-dim: #00576b;
   --color-tertiary: #00647a;
-  --color-surface-variant: #dadddf;
-  --color-surface-bright: #f5f6f7;
-  --color-on-surface: #2c2f30;
-  --color-surface-container-high: #e0e3e4;
+  --color-surface-variant: #17243a;
+  --color-surface-bright: #111b2b;
+  --color-on-surface: #f5f5f6;
+  --color-surface-container-high: #142036;
   --color-on-secondary-fixed-variant: #5c5b5b;
-  --color-on-surface-variant: #595c5d;
-  --color-on-primary: #c5ffe8;
+  --color-on-surface-variant: #9b9da4;
+  --color-on-primary: #070b14;
   --color-on-secondary-container: #525251;
   --color-secondary-container: #e4e2e1;
   --color-on-primary-fixed-variant: #00624c;
-  --color-surface-container-low: #eff1f2;
+  --color-surface-container-low: #09111e;
   --color-on-error-container: #570008;
   --color-inverse-primary: #59f3c5;
   --color-on-secondary-fixed: #3f3f3f;
-  --color-background: #f5f6f7;
-  --color-surface-dim: #d1d5d7;
-  --color-outline: #757778;
+  --color-background: #070b14;
+  --color-surface-dim: #050810;
+  --color-outline: #747780;
   --color-tertiary-container: #00d2fd;
   --color-secondary-fixed: #e4e2e1;
   --color-on-tertiary-fixed: #002c37;
@@ -34,10 +34,10 @@
   --color-inverse-surface: #0c0f10;
   --color-on-error: #ffefee;
   --color-tertiary-fixed-dim: #00c3eb;
-  --color-on-primary-container: #005843;
-  --color-surface-container-lowest: #ffffff;
+  --color-on-primary-container: #070b14;
+  --color-surface-container-lowest: #070b14;
   --color-secondary-fixed-dim: #d6d4d3;
-  --color-surface-container: #e6e8ea;
+  --color-surface-container: #0d1625;
   --color-on-tertiary-container: #004352;
   --color-on-secondary: #f5f2f1;
   --color-error-dim: #9f0519;
@@ -46,14 +46,14 @@
   --color-surface-tint: #006851;
   --color-secondary-dim: #504f4f;
   --color-on-tertiary: #e1f6ff;
-  --color-outline-variant: #abadae;
+  --color-outline-variant: #4a4d54;
   --color-primary-fixed-dim: #47e4b8;
-  --color-surface-container-highest: #dadddf;
+  --color-surface-container-highest: #17243a;
   --color-inverse-on-surface: #9b9d9e;
   --color-on-background: #2c2f30;
   --color-error-container: #fb5151;
   --font-headline: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-body: "Manrope", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Inter", ui-sans-serif, system-ui, sans-serif;
   --radius-DEFAULT: 0.25rem;
   --radius-lg: 0.5rem;
   --radius-xl: 0.75rem;
@@ -67,6 +67,7 @@
     @apply bg-surface text-on-surface antialiased;
     margin: 0;
     min-height: 100vh;
+    color-scheme: dark;
   }
   #root {
     min-height: 100vh;
@@ -109,15 +110,92 @@
   background: transparent;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: #dadddf;
+  background: #34363d;
   border-radius: 10px;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: #abadae;
+  background: #4b4e56;
 }
 
 .waveform-bar {
   width: 3px;
   margin: 0 1px;
   border-radius: 2px;
+}
+
+.top-icon-button {
+  display: flex;
+  height: 2rem;
+  width: 2rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.5rem;
+  color: rgb(255 255 255 / 0.52);
+  transition: color 160ms ease, background-color 160ms ease;
+}
+
+.top-icon-button:hover {
+  background: rgb(255 255 255 / 0.06);
+  color: white;
+}
+
+.dashboard-field {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.dashboard-field > span {
+  color: rgb(255 255 255 / 0.38);
+  font-size: 10px;
+}
+
+.dashboard-field select,
+.dashboard-field > button {
+  display: flex;
+  height: 2.6rem;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  border: 1px solid rgb(255 255 255 / 0.08);
+  border-radius: 0.5rem;
+  background: rgb(255 255 255 / 0.025);
+  padding: 0 0.75rem;
+  color: white;
+  font-size: 12px;
+  outline: none;
+}
+
+.editor-property {
+  display: grid;
+  gap: 0.3rem;
+  color: rgb(255 255 255 / 0.4);
+  font-size: 9px;
+}
+
+.editor-property input[type="number"] {
+  height: 2rem;
+  border: 1px solid rgb(255 255 255 / 0.09);
+  border-radius: 0.4rem;
+  background: rgb(255 255 255 / 0.04);
+  padding: 0 0.55rem;
+  color: white;
+  outline: none;
+}
+
+.editor-property input[type="range"] {
+  width: 100%;
+  accent-color: #ff6b4a;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+::selection {
+  background: rgb(255 107 74 / 0.3);
 }

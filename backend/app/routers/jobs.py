@@ -1,17 +1,21 @@
 from __future__ import annotations
 
 import threading
+import uuid
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.encoders import jsonable_encoder
+from fastapi.responses import PlainTextResponse
 
 from app.core.config import get_settings
-from app.models.schemas import JobPatch, ProviderDescriptor, UploadJobResponse, YoutubeJobCreate
+from app.core.logging import job_log_path
+from app.models.schemas import ClipComposition, CompositionItem, JobPatch, ProviderDescriptor, UploadJobResponse, YoutubeJobCreate
+from app.services.composition import append_media_item, load_composition, save_composition, save_media
 from app.services.health import build_health_report
 from app.services.job_store import job_store
-from app.services.pipeline import render_single_clip_job, submit_upload_job, submit_youtube_job
+from app.services.pipeline import render_single_clip_job, retry_job, submit_upload_job, submit_youtube_job
 from app.services.local_db import compute_pipeline_duration_seconds
 from app.utils.fs import read_json
 from app.utils.media import probe_video
@@ -57,18 +61,18 @@ def list_providers() -> list[ProviderDescriptor]:
             details="Single transcription provider used by the pipeline.",
         ),
         ProviderDescriptor(
+            id="openai",
+            label="OpenAI",
+            kind="highlight",
+            available=bool(settings.openai_api_key),
+            details=f"OpenAI Responses API with structured outputs ({settings.openai_highlight_model}).",
+        ),
+        ProviderDescriptor(
             id="heuristic",
             label="Heuristic",
             kind="highlight",
             available=True,
             details="Local rule-based scorer using transcript windows.",
-        ),
-        ProviderDescriptor(
-            id="openrouter",
-            label="OpenRouter",
-            kind="highlight",
-            available=bool(settings.openrouter_api_key),
-            details="OpenAI-compatible chat completion endpoint for ranking clips.",
         ),
         ProviderDescriptor(
             id="codex_cli",
@@ -97,7 +101,7 @@ def create_youtube_job(payload: YoutubeJobCreate) -> UploadJobResponse:
 async def create_upload_job(
     file: Annotated[UploadFile, File(...)],
     transcript_providers: Annotated[str, Form(...)],
-    highlight_provider: Annotated[str, Form(...)] = "heuristic",
+    highlight_provider: Annotated[str, Form(...)] = "openai",
     highlight_model: Annotated[str | None, Form()] = None,
     clip_count: Annotated[int, Form()] = 5,
     min_clip_seconds: Annotated[int, Form()] = 20,
@@ -139,6 +143,24 @@ def get_job(job_id: str):
     if not record:
         raise HTTPException(status_code=404, detail="Job not found.")
     return _job_payload(record)
+
+
+@router.post("/jobs/{job_id}/retry")
+def retry_existing_job(job_id: str):
+    try:
+        return _job_payload(retry_job(job_id))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/jobs/{job_id}/logs", response_class=PlainTextResponse)
+def get_job_logs(job_id: str) -> str:
+    if not job_store.get(job_id):
+        raise HTTPException(status_code=404, detail="Job not found.")
+    path = job_log_path(job_id)
+    if not path.exists():
+        return ""
+    return path.read_text(encoding="utf-8", errors="replace")
 
 
 @router.get("/jobs/{job_id}/transcript")
@@ -215,3 +237,69 @@ def enqueue_clip_render(job_id: str, clip_index: int):
 
     threading.Thread(target=_run, daemon=True).start()
     return {"ok": True, "job_id": job_id, "clip_index": clip_index}
+
+
+@router.get("/jobs/{job_id}/clips/{clip_index}/composition", response_model=ClipComposition)
+def get_clip_composition(job_id: str, clip_index: int) -> ClipComposition:
+    record = job_store.get(job_id)
+    if not record or not any(c.clip_index == clip_index for c in record.clips):
+        raise HTTPException(status_code=404, detail="Clip introuvable.")
+    return load_composition(job_id, clip_index)
+
+
+@router.put("/jobs/{job_id}/clips/{clip_index}/composition", response_model=ClipComposition)
+def put_clip_composition(job_id: str, clip_index: int, body: ClipComposition) -> ClipComposition:
+    record = job_store.get(job_id)
+    if not record or not any(c.clip_index == clip_index for c in record.clips):
+        raise HTTPException(status_code=404, detail="Clip introuvable.")
+    if body.job_id != job_id or body.clip_index != clip_index:
+        raise HTTPException(status_code=400, detail="Composition incohérente.")
+    for item in body.items:
+        item.x = min(max(item.x, 0.0), 1.0)
+        item.y = min(max(item.y, 0.0), 1.0)
+        item.width = min(max(item.width, 0.02), 1.0)
+        item.height = min(max(item.height, 0.02), 1.0)
+        item.opacity = min(max(item.opacity, 0.0), 1.0)
+        item.duration = max(0.1, item.duration)
+    body.captions.x = min(max(body.captions.x, 0.0), 0.98)
+    body.captions.y = min(max(body.captions.y, 0.0), 0.98)
+    body.captions.width = min(max(body.captions.width, 0.12), 1.0 - body.captions.x)
+    body.captions.height = min(max(body.captions.height, 0.06), 1.0 - body.captions.y)
+    body.captions.font_size = min(max(body.captions.font_size, 24), 180)
+    return save_composition(body)
+
+
+@router.post("/jobs/{job_id}/clips/{clip_index}/composition/media", response_model=CompositionItem)
+async def upload_composition_media(
+    job_id: str,
+    clip_index: int,
+    file: Annotated[UploadFile, File(...)],
+    playhead: Annotated[float, Form()] = 0.0,
+) -> CompositionItem:
+    record = job_store.get(job_id)
+    clip = next((c for c in record.clips if c.clip_index == clip_index), None) if record else None
+    if not clip:
+        raise HTTPException(status_code=404, detail="Clip introuvable.")
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Fichier vide.")
+    content_type = file.content_type or ""
+    suffix = Path(file.filename or "").suffix.lower()
+    if content_type.startswith("image/") or suffix in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
+        kind = "image"
+    elif content_type.startswith("video/") or suffix in {".mp4", ".mov", ".m4v", ".webm", ".avi"}:
+        kind = "video"
+    else:
+        raise HTTPException(status_code=400, detail="Formats image et vidéo uniquement.")
+    _, asset_url = save_media(job_id, clip_index, file.filename or f"media-{uuid.uuid4().hex}", content)
+    composition = load_composition(job_id, clip_index)
+    item = append_media_item(
+        composition,
+        filename=file.filename or "Media",
+        asset_url=asset_url,
+        kind=kind,
+        duration=min(max(0.25, clip.duration - max(0.0, playhead)), 5.0 if kind == "image" else clip.duration),
+    )
+    item.start = min(max(0.0, playhead), max(0.0, clip.duration - 0.1))
+    save_composition(composition)
+    return item

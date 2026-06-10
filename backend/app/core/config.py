@@ -14,13 +14,12 @@ class Settings(BaseSettings):
     app_host: str = "127.0.0.1"
     app_port: int = 8000
     cors_origins: str = "http://127.0.0.1:5173,http://localhost:5173"
+    ffmpeg_path: str = ""
+    ffprobe_path: str = ""
 
     openai_api_key: str = ""
     openai_transcription_model: str = "whisper-1"
-
-    openrouter_api_key: str = ""
-    openrouter_base_url: str = "https://openrouter.ai/api/v1"
-    openrouter_default_model: str = "openai/gpt-4o-mini"
+    openai_highlight_model: str = "gpt-5.4-mini"
 
     deepgram_api_key: str = ""
     deepgram_model: str = "nova-2"
@@ -38,6 +37,10 @@ class Settings(BaseSettings):
     @property
     def jobs_dir(self) -> Path:
         return self.backend_root / "data" / "jobs"
+
+    @property
+    def logs_dir(self) -> Path:
+        return self.backend_root / "data" / "logs"
 
     @property
     def allowed_origins(self) -> list[str]:

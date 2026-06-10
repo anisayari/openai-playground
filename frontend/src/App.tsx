@@ -9,6 +9,7 @@ import { HealthPage } from './pages/HealthPage';
 import { PipelinePage } from './pages/PipelinePage';
 import { ProjectDetailPage } from './pages/ProjectDetailPage';
 import { ProjectsGridPage } from './pages/ProjectsGridPage';
+import { LandingPage } from './pages/LandingPage';
 import { fetchJobs } from './api';
 import type { JobRecord } from './types';
 
@@ -36,6 +37,7 @@ function AppLayout() {
   }, [refreshJobs]);
 
   const variant = topVariantForPath(location.pathname);
+  const editorMode = location.pathname.startsWith('/editor');
 
   const onEditorNavigate = () => {
     const first = jobs.find((j) => j.clips?.length);
@@ -49,6 +51,14 @@ function AppLayout() {
   const onNewProject = () => {
     navigate('/creer');
   };
+
+  if (editorMode) {
+    return (
+      <AppOutletContext.Provider value={{ search, setSearch, refreshJobs, jobs, jobsLoading }}>
+        <Outlet />
+      </AppOutletContext.Provider>
+    );
+  }
 
   return (
     <AppOutletContext.Provider value={{ search, setSearch, refreshJobs, jobs, jobsLoading }}>
@@ -78,6 +88,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <Routes>
+        <Route path="/" element={<LandingPage />} />
         <Route element={<AppLayout />}>
           <Route path="creer" element={<PipelinePage />} />
           <Route path="pipeline" element={<Navigate to="/creer" replace />} />
@@ -85,7 +96,6 @@ export default function App() {
           <Route path="projets/:jobId" element={<ProjectDetailPage />} />
           <Route path="editor/:jobId/:clipIndex" element={<EditorPage />} />
           <Route path="health" element={<HealthPage />} />
-          <Route index element={<Navigate to="/creer" replace />} />
         </Route>
         <Route path="*" element={<Navigate to="/creer" replace />} />
       </Routes>

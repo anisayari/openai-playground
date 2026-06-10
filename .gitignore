@@ -11,6 +11,8 @@ __pycache__
 .ruff_cache
 .venv
 .run
+.tools
 backend/data/jobs/*
 !backend/data/jobs/.gitkeep
 backend/data/app.db
+backend/data/logs/

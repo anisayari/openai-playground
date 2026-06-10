@@ -6,7 +6,7 @@ from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field
 
 TranscriptProvider = Literal["youtube", "openai", "deepgram", "assemblyai"]
-HighlightProvider = Literal["heuristic", "openrouter", "codex_cli"]
+HighlightProvider = Literal["openai", "heuristic", "codex_cli"]
 JobStatus = Literal["queued", "running", "completed", "failed"]
 SourceType = Literal["youtube", "upload"]
 
@@ -68,7 +68,7 @@ class JobStep(BaseModel):
 
 class JobConfig(BaseModel):
     transcript_providers: list[TranscriptProvider] = Field(default_factory=list)
-    highlight_provider: HighlightProvider = "heuristic"
+    highlight_provider: HighlightProvider = "openai"
     highlight_model: Optional[str] = None
     clip_count: int = 5
     min_clip_seconds: int = 20
@@ -78,6 +78,7 @@ class JobConfig(BaseModel):
 class JobRecord(BaseModel):
     id: str
     status: JobStatus
+    progress_percent: int = 0
     source_type: SourceType
     source_label: str
     created_at: datetime
@@ -97,7 +98,7 @@ class JobRecord(BaseModel):
 class YoutubeJobCreate(BaseModel):
     url: str
     transcript_providers: list[TranscriptProvider] = Field(default_factory=lambda: ["openai"])
-    highlight_provider: HighlightProvider = "heuristic"
+    highlight_provider: HighlightProvider = "openai"
     highlight_model: Optional[str] = None
     clip_count: int = 5
     min_clip_seconds: int = 20
@@ -127,3 +128,47 @@ class ClipPatch(BaseModel):
 
 class JobPatch(BaseModel):
     clips: list[ClipPatch] | None = None
+
+
+class CompositionItem(BaseModel):
+    id: str
+    kind: Literal["image", "video", "text"]
+    name: str
+    asset_url: Optional[str] = None
+    text: Optional[str] = None
+    start: float = 0.0
+    duration: float = 2.0
+    x: float = 0.1
+    y: float = 0.1
+    width: float = 0.4
+    height: float = 0.25
+    z_index: int = 10
+    opacity: float = 1.0
+    volume: float = 0.0
+    rotation: float = 0.0
+    style: dict[str, Any] = Field(default_factory=dict)
+
+
+class CaptionSettings(BaseModel):
+    enabled: bool = True
+    template: Literal["impact", "karaoke", "box", "minimal"] = "impact"
+    x: float = 0.07
+    y: float = 0.72
+    width: float = 0.86
+    height: float = 0.16
+    font_size: int = 72
+    color: str = "#ffffff"
+    accent_color: str = "#ff6b4a"
+    background_color: str = "#070b14"
+
+
+class ClipComposition(BaseModel):
+    version: int = 1
+    job_id: str
+    clip_index: int
+    aspect_ratio: Literal["9:16", "1:1", "16:9"] = "9:16"
+    canvas_width: int = 1080
+    canvas_height: int = 1920
+    background: str = "#111111"
+    captions: CaptionSettings = Field(default_factory=CaptionSettings)
+    items: list[CompositionItem] = Field(default_factory=list)

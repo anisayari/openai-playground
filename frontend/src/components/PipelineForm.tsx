@@ -1,6 +1,24 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { artifactUrl, submitUpload, submitYoutube } from '../api';
+import { useAppOutlet } from '../context/AppOutletContext';
 import type { HighlightProvider, JobRecord, ProviderDescriptor, TranscriptProvider } from '../types';
+import { jobProgress } from '../utils/progress';
+
+const SUPPORTED_FEATURES = [
+  ['auto_awesome', 'Détection des passages'],
+  ['closed_caption', 'Transcript synchronisé'],
+  ['crop_portrait', 'Recadrage vertical'],
+  ['layers', 'Calques image, vidéo et texte'],
+] as const;
+
+function ProjectThumbnail({ job }: { job: JobRecord }) {
+  if (job.thumbnail_url) return <img src={job.thumbnail_url} alt="" className="h-full w-full object-cover" />;
+  if (job.source_video_url) {
+    return <video src={`${artifactUrl(job.source_video_url)}#t=0.1`} muted preload="metadata" className="h-full w-full object-cover" />;
+  }
+  return <div className="h-full w-full bg-[radial-gradient(circle_at_60%_20%,#315c69,#191b20_60%)]" />;
+}
 
 export function PipelineForm(props: {
   providers: ProviderDescriptor[];
@@ -11,31 +29,25 @@ export function PipelineForm(props: {
   activeJob: JobRecord | null;
 }) {
   const { providers, onJobCreated, onError, busy, setBusy, activeJob } = props;
-  const [sourceType, setSourceType] = useState<'youtube' | 'upload'>('youtube');
+  const { jobs } = useAppOutlet();
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [sourceType, setSourceType] = useState<'youtube' | 'upload'>('youtube');
   const [transcriptProviders] = useState<TranscriptProvider[]>(['openai']);
-  const [highlightProvider, setHighlightProvider] = useState<HighlightProvider>('heuristic');
-  const [highlightModel, setHighlightModel] = useState('');
+  const [highlightProvider, setHighlightProvider] = useState<HighlightProvider>('openai');
   const [clipCount, setClipCount] = useState(5);
   const [minClipSeconds, setMinClipSeconds] = useState(15);
   const [maxClipSeconds, setMaxClipSeconds] = useState(60);
-  const [subs, setSubs] = useState(true);
-  const [smartCrop, setSmartCrop] = useState(false);
-  const [silence, setSilence] = useState(true);
 
-  const transcriptOption = useMemo(
-    () => providers.find((p) => p.kind === 'transcript' && p.id === 'openai'),
+  const transcriptReady = useMemo(
+    () => providers.some((provider) => provider.kind === 'transcript' && provider.id === 'openai' && provider.available),
     [providers],
   );
-  const highlightOptions = useMemo(() => providers.filter((p) => p.kind === 'highlight'), [providers]);
+  const highlightOptions = useMemo(() => providers.filter((provider) => provider.kind === 'highlight'), [providers]);
+  const canSubmit = !busy && transcriptReady && (sourceType === 'youtube' ? Boolean(youtubeUrl.trim()) : Boolean(uploadFile));
 
-  const canSubmit =
-    !busy &&
-    Boolean(transcriptOption?.available) &&
-    (sourceType === 'youtube' ? Boolean(youtubeUrl.trim()) : Boolean(uploadFile));
-
-  const onSubmit = async (event: FormEvent) => {
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
     onError('');
@@ -46,307 +58,168 @@ export function PipelineForm(props: {
               url: youtubeUrl,
               transcript_providers: transcriptProviders,
               highlight_provider: highlightProvider,
-              highlight_model: highlightModel || null,
+              highlight_model: null,
               clip_count: clipCount,
               min_clip_seconds: minClipSeconds,
               max_clip_seconds: maxClipSeconds,
             })
           : await submitUpload((() => {
-              if (!uploadFile) throw new Error('Choisis un fichier vidéo.');
+              if (!uploadFile) throw new Error('Choisis une vidéo.');
               const form = new FormData();
               form.append('file', uploadFile);
               form.append('transcript_providers', transcriptProviders.join(','));
               form.append('highlight_provider', highlightProvider);
-              form.append('highlight_model', highlightModel);
+              form.append('highlight_model', '');
               form.append('clip_count', String(clipCount));
               form.append('min_clip_seconds', String(minClipSeconds));
               form.append('max_clip_seconds', String(maxClipSeconds));
               return form;
             })());
       onJobCreated(created.job_id);
-    } catch (err: unknown) {
+    } catch (error) {
       setBusy(false);
-      onError(err instanceof Error ? err.message : 'Erreur inconnue.');
+      onError(error instanceof Error ? error.message : 'Impossible de créer le projet.');
     }
   };
 
-  const pasteUrl = async () => {
-    try {
-      const t = await navigator.clipboard.readText();
-      setYoutubeUrl(t);
-    } catch {
-      /* ignore */
-    }
-  };
+  const activeStep = activeJob?.steps.find((step) => step.status === 'running') ?? activeJob?.steps.at(-1);
+  const activeProgress = jobProgress(activeJob);
 
   return (
-    <form className="flex w-full flex-1 flex-col px-3 py-3 md:px-4 md:py-4" onSubmit={onSubmit}>
-      <div className="mb-4 w-full border-b border-outline-variant/10 pb-3">
-        <h2 className="font-headline text-lg font-extrabold tracking-tight text-on-surface md:text-xl">Créer un projet</h2>
-        <p className="mt-0.5 text-[12px] text-on-surface-variant">Source, transcription, highlights et export local.</p>
+    <form onSubmit={submit} className="relative min-h-0 flex-1 overflow-auto bg-[#070b14] px-5 pb-16 pt-10 md:px-10">
+      <div className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 select-none font-headline text-[clamp(110px,21vw,360px)] font-black leading-none tracking-[-0.09em] text-white/[0.035]">
+        CUTLINE
       </div>
 
-      <div className="grid w-full grid-cols-1 gap-3 lg:grid-cols-12 lg:gap-4">
-        <div className="space-y-3 lg:col-span-7">
-          <div className="rounded-lg border border-outline-variant/10 bg-surface-container-lowest p-4 shadow-sm">
-            <label className="mb-2 block text-[12px] font-semibold uppercase tracking-wide text-on-surface">Source</label>
-            <div className="relative group">
-              <input
-                className="w-full rounded-md border border-transparent bg-surface-container-low px-3 py-2.5 text-[13px] transition-all outline-none focus:border-primary/40 focus:ring-0"
-                placeholder="https://www.youtube.com/watch?v=..."
-                type="url"
-                value={youtubeUrl}
-                onChange={(e) => setYoutubeUrl(e.target.value)}
-              />
-              <div className="absolute right-3 top-1/2 flex -translate-y-1/2 gap-2">
-                <button
-                  type="button"
-                  onClick={pasteUrl}
-                  className="rounded-md p-2 text-on-surface-variant transition-colors hover:bg-surface-variant"
-                  title="Coller"
-                >
-                  <span className="material-symbols-outlined text-sm">content_paste</span>
-                </button>
-              </div>
-            </div>
-            <div className="mt-3 flex justify-center rounded-md border border-dashed border-outline-variant/30 p-3 transition-colors hover:bg-surface-container-low">
-              <label className="flex w-full cursor-pointer flex-col items-center text-center">
-                <span className="material-symbols-outlined mb-1 text-2xl text-on-surface-variant">cloud_upload</span>
-                <span className="text-[12px] font-medium text-on-surface-variant">
-                  Fichier vidéo · <span className="font-semibold text-primary">Parcourir</span>
-                </span>
-                <span className="mt-0.5 text-[10px] text-outline">MP4, MOV</span>
-                <input
-                  type="file"
-                  accept="video/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    setUploadFile(e.target.files?.[0] ?? null);
-                    setSourceType('upload');
-                  }}
-                />
-              </label>
-            </div>
-            <div className="mt-3 flex gap-2">
-              <button
-                type="button"
-                onClick={() => setSourceType('youtube')}
-                className={`flex-1 rounded-md py-2 text-[12px] font-semibold ${sourceType === 'youtube' ? 'bg-primary text-on-primary' : 'bg-surface-container text-on-surface-variant'}`}
-              >
-                YouTube
-              </button>
-              <button
-                type="button"
-                onClick={() => setSourceType('upload')}
-                className={`flex-1 rounded-md py-2 text-[12px] font-semibold ${sourceType === 'upload' ? 'bg-primary text-on-primary' : 'bg-surface-container text-on-surface-variant'}`}
-              >
-                Fichier
-              </button>
-            </div>
+      <section className="relative z-[1] mx-auto max-w-[720px]">
+        <div className="rounded-[28px] border border-[#62e6ff]/15 bg-[#0d1625]/96 p-5 shadow-[0_28px_90px_rgba(0,0,0,0.45)]">
+          <div className="flex h-12 items-center gap-3 rounded-lg border border-white/[0.08] bg-white/[0.055] px-4">
+            <span className="material-symbols-outlined text-[18px] text-white/45">link</span>
+            <input
+              value={youtubeUrl}
+              onChange={(event) => {
+                setYoutubeUrl(event.target.value);
+                setSourceType('youtube');
+              }}
+              placeholder="Collez un lien YouTube"
+              className="min-w-0 flex-1 border-0 bg-transparent text-[13px] text-white outline-none placeholder:text-white/35"
+            />
           </div>
 
-          <div className="rounded-lg border border-outline-variant/10 bg-surface-container-lowest p-4 shadow-sm">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <label className="text-[12px] font-semibold text-on-surface">IA · highlights</label>
-              <span className="shrink-0 rounded bg-primary-container/20 px-1.5 py-0.5 text-[9px] font-bold uppercase text-on-primary-container">
-                Premium
-              </span>
+          {busy && activeJob ? (
+            <div className="mt-4">
+              <div className="flex items-center justify-between text-[12px]">
+                <strong className="font-headline text-[22px] font-black text-[#62e6ff]">{activeProgress}%</strong>
+                <span className="max-w-[370px] truncate text-white/45">{activeStep?.message ?? activeJob.source_label}</span>
+              </div>
+              <div className="mt-3 h-2 overflow-hidden rounded-full bg-white/[0.07]">
+                <div className="h-full rounded-full bg-[#ff6b4a] transition-[width] duration-500" style={{ width: `${activeProgress}%` }} />
+              </div>
             </div>
-            <div className="relative">
-              <select
-                className="w-full cursor-pointer appearance-none rounded-md border border-transparent bg-surface-container-low px-3 py-2.5 text-[13px] outline-none focus:border-primary/40 focus:ring-0"
-                value={highlightProvider}
-                onChange={(e) => setHighlightProvider(e.target.value as HighlightProvider)}
-              >
-                {highlightOptions.map((p) => (
-                  <option key={p.id} value={p.id} disabled={!p.available}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-              <span className="material-symbols-outlined pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-on-surface-variant">
-                expand_more
-              </span>
+          ) : (
+            <div className="mt-4 flex flex-wrap items-center gap-5 text-[12px] text-white/65">
+              <button type="button" className="flex items-center gap-2 hover:text-white" onClick={() => fileInputRef.current?.click()}>
+                <span className="material-symbols-outlined text-[17px]">upload</span>
+                Choisir une vidéo locale
+              </button>
+              {uploadFile ? <span className="ml-auto max-w-[240px] truncate text-white">{uploadFile.name}</span> : null}
             </div>
-            <label className="mt-4 block text-xs text-on-surface-variant">
-              Modèle (optionnel)
-              <input
-                className="mt-1 w-full rounded-lg border-transparent bg-surface-container-low px-3 py-2 text-sm"
-                value={highlightModel}
-                onChange={(e) => setHighlightModel(e.target.value)}
-                placeholder="ex. openai/gpt-4o-mini"
-              />
-            </label>
-            <p className="mt-2 text-[11px] leading-snug text-on-surface-variant">
-              {transcriptOption?.details ?? 'Whisper (OpenAI).'} Moteur de highlights selon les providers.
-            </p>
-          </div>
+          )}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="video/*"
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0] ?? null;
+              setUploadFile(file);
+              if (file) setSourceType('upload');
+            }}
+          />
+
+          <button
+            type="submit"
+            disabled={!canSubmit}
+            className="mt-4 flex h-12 w-full items-center justify-center rounded-lg bg-[#ff6b4a] text-[14px] font-extrabold text-[#070b14] transition hover:bg-[#ff866b] disabled:cursor-not-allowed disabled:bg-white/20 disabled:text-white/40"
+          >
+            {busy ? `${activeProgress}%` : 'Analyser et créer les clips'}
+          </button>
         </div>
 
-        <div className="space-y-3 lg:col-span-5">
-          <div className="rounded-lg border border-outline-variant/10 bg-surface-container-lowest p-4 shadow-sm">
-            <h3 className="mb-4 font-headline text-[11px] font-bold uppercase tracking-wide text-on-surface-variant">Clips</h3>
-            <div className="space-y-5">
-              <div>
-                <div className="mb-3 flex justify-between">
-                  <label className="text-[13px] font-semibold text-on-surface">Nombre de shorts</label>
-                  <span className="text-xs font-bold text-primary">{clipCount}</span>
-                </div>
-                <input
-                  type="range"
-                  min={1}
-                  max={12}
-                  value={clipCount}
-                  onChange={(e) => setClipCount(Number(e.target.value))}
-                  className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-surface-container-highest accent-[#59f3c5]"
-                />
-              </div>
-              <div>
-                <div className="mb-3 flex justify-between">
-                  <label className="text-[13px] font-semibold text-on-surface">Durée minimale</label>
-                  <span className="text-xs font-bold text-primary">{minClipSeconds}s</span>
-                </div>
-                <input
-                  type="range"
-                  min={5}
-                  max={120}
-                  value={minClipSeconds}
-                  onChange={(e) => setMinClipSeconds(Number(e.target.value))}
-                  className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-surface-container-highest accent-[#59f3c5]"
-                />
-              </div>
-              <div>
-                <div className="mb-3 flex justify-between">
-                  <label className="text-[13px] font-semibold text-on-surface">Durée maximale</label>
-                  <span className="text-xs font-bold text-primary">{maxClipSeconds}s</span>
-                </div>
-                <input
-                  type="range"
-                  min={10}
-                  max={240}
-                  value={maxClipSeconds}
-                  onChange={(e) => setMaxClipSeconds(Number(e.target.value))}
-                  className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-surface-container-highest accent-[#59f3c5]"
-                />
-              </div>
-              <div className="space-y-2 border-t border-outline-variant/10 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setSubs((v) => !v)}
-                  className="flex w-full items-center gap-3 text-left"
-                >
-                  <div
-                    className={`flex h-5 w-5 items-center justify-center rounded border-2 ${subs ? 'border-primary-container bg-primary-container' : 'border-outline-variant bg-transparent'}`}
-                  >
-                    {subs ? (
-                      <span className="material-symbols-outlined text-xs font-bold text-on-primary-container">check</span>
-                    ) : null}
-                  </div>
-                  <span className="text-xs font-medium text-on-surface">Sous-titres automatiques</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSmartCrop((v) => !v)}
-                  className="flex w-full items-center gap-3 text-left"
-                >
-                  <div
-                    className={`flex h-5 w-5 items-center justify-center rounded border-2 ${smartCrop ? 'border-primary-container bg-primary-container' : 'border-outline-variant bg-transparent'}`}
-                  >
-                    {smartCrop ? (
-                      <span className="material-symbols-outlined text-xs font-bold text-on-primary-container">check</span>
-                    ) : null}
-                  </div>
-                  <span className="text-xs font-medium text-on-surface-variant">Recadrage intelligent (9:16)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSilence((v) => !v)}
-                  className="flex w-full items-center gap-3 text-left"
-                >
-                  <div
-                    className={`flex h-5 w-5 items-center justify-center rounded border-2 ${silence ? 'border-primary-container bg-primary-container' : 'border-outline-variant bg-transparent'}`}
-                  >
-                    {silence ? (
-                      <span className="material-symbols-outlined text-xs font-bold text-on-primary-container">check</span>
-                    ) : null}
-                  </div>
-                  <span className="text-xs font-medium text-on-surface">Suppression des silences</span>
-                </button>
-              </div>
+        <div className="mt-7 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {SUPPORTED_FEATURES.map(([icon, label]) => (
+            <div key={label} className="flex min-h-[90px] flex-col justify-between rounded-2xl border border-white/[0.07] bg-white/[0.025] p-4">
+              <span className="material-symbols-outlined text-[22px] text-[#62e6ff]">{icon}</span>
+              <span className="text-[11px] font-semibold leading-4 text-white/65">{label}</span>
             </div>
-          </div>
+          ))}
+        </div>
+      </section>
 
-          <div className="overflow-hidden rounded-lg bg-primary shadow-sm">
-            <button
-              type="submit"
-              disabled={!canSubmit}
-              className="flex w-full items-center justify-center gap-2 px-4 py-3.5 text-on-primary transition-opacity hover:opacity-95 disabled:opacity-50"
-            >
-              <span className="material-symbols-outlined text-xl" style={{ fontVariationSettings: "'FILL' 1" }}>
-                bolt
-              </span>
-              <span className="font-headline text-[14px] font-bold uppercase tracking-wide">Lancer</span>
-            </button>
-          </div>
+      <section className="relative z-[1] mx-auto mt-10 max-w-[900px] rounded-[24px] border border-white/[0.08] bg-[#0d1625] p-5">
+        <div className="mb-5">
+          <h2 className="text-[14px] font-bold text-white">Réglages de découpe</h2>
+          <p className="mt-1 text-[11px] text-white/38">Ces paramètres sont transmis au pipeline local.</p>
+        </div>
+        <div className="grid gap-4 md:grid-cols-3">
+          <label className="dashboard-field">
+            <span>Moteur de sélection</span>
+            <select value={highlightProvider} onChange={(event) => setHighlightProvider(event.target.value as HighlightProvider)}>
+              {highlightOptions.map((provider) => <option key={provider.id} value={provider.id} disabled={!provider.available}>{provider.label}{provider.available ? '' : ' · indisponible'}</option>)}
+            </select>
+          </label>
+          <label className="dashboard-field">
+            <span>Nombre de clips</span>
+            <select value={clipCount} onChange={(event) => setClipCount(Number(event.target.value))}>
+              {[3, 5, 8, 10, 12].map((count) => <option key={count} value={count}>{count} clips</option>)}
+            </select>
+          </label>
+          <label className="dashboard-field">
+            <span>Durée des clips</span>
+            <select value={`${minClipSeconds}-${maxClipSeconds}`} onChange={(event) => {
+              const [minimum, maximum] = event.target.value.split('-').map(Number);
+              setMinClipSeconds(minimum);
+              setMaxClipSeconds(maximum);
+            }}>
+              <option value="15-60">15s–60s</option>
+              <option value="30-90">30s–90s</option>
+              <option value="60-180">1m–3m</option>
+            </select>
+          </label>
+        </div>
+      </section>
 
-          <div className="flex items-center gap-3 rounded-lg border border-outline-variant/10 bg-surface-container-low p-3">
-            <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-md bg-surface-container-highest">
-              {activeJob?.source_video_url ? (
-                <video
-                  className="h-full w-full object-cover"
-                  src={artifactUrl(activeJob.source_video_url)}
-                  muted
-                  playsInline
-                />
-              ) : null}
-              {!activeJob?.source_video_url ? (
-                <span className="material-symbols-outlined absolute inset-0 flex items-center justify-center text-on-surface-variant text-[22px]">
-                  play_circle
-                </span>
-              ) : null}
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-[11px] font-bold text-on-surface">
-                {activeJob ? activeJob.source_label : 'En attente de lien…'}
-              </p>
-              <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-surface-container-high">
-                <div
-                  className="h-full bg-primary-container transition-all duration-500"
-                  style={{
-                    width: activeJob?.status === 'completed' ? '100%' : activeJob?.status === 'running' ? '66%' : '0%',
-                  }}
-                />
+      <section className="relative z-[1] mx-auto mt-12 max-w-[1500px]">
+        <div className="mb-5 flex items-center justify-between">
+          <div>
+            <h2 className="text-[15px] font-bold text-white">Projets récents</h2>
+            <p className="mt-1 text-[11px] text-white/35">{jobs.length} projet(s) stocké(s) localement</p>
+          </div>
+          <Link to="/projets" className="text-[11px] font-semibold text-[#62e6ff] hover:text-white">Voir tous les projets</Link>
+        </div>
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {jobs.slice(0, 8).map((job) => (
+            <Link key={job.id} to={`/projets/${job.id}`} className="group min-w-0">
+              <div className="relative aspect-video overflow-hidden rounded-2xl border border-white/[0.08] bg-[#16181c]">
+                <ProjectThumbnail job={job} />
+                <span className="absolute right-2 top-2 rounded-full bg-[#070b14]/85 px-2.5 py-1 text-[9px] font-bold text-white">{job.status === 'completed' ? 'Terminé' : job.status}</span>
+                {job.status === 'running' ? (
+                  <span className="absolute left-3 bottom-3 flex items-center gap-2 rounded-full bg-[#070b14]/85 px-3 py-1.5 text-[10px] font-bold text-[#62e6ff]">
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#62e6ff]" /> {jobProgress(job)}%
+                  </span>
+                ) : null}
               </div>
-            </div>
-          </div>
-
-          {activeJob?.steps?.length ? (
-            <div className="rounded-lg border border-outline-variant/20 bg-surface-container-lowest p-3 shadow-sm">
-              <h4 className="mb-2 font-headline text-[10px] font-bold uppercase text-on-surface-variant">Étapes</h4>
-              <div className="flex max-h-36 flex-col gap-1.5 overflow-y-auto custom-scrollbar text-[11px]">
-                {activeJob.steps.map((s) => (
-                  <div
-                    key={s.name}
-                    className={`rounded-lg border px-2 py-1.5 ${s.status === 'failed' ? 'border-error/40 bg-error/5' : 'border-outline-variant/20'}`}
-                  >
-                    <strong className="text-on-surface">{s.name}</strong>
-                    <span className="ml-2 text-on-surface-variant">{s.message}</span>
-                  </div>
-                ))}
-              </div>
-              {activeJob.error ? (
-                <div className="mt-2 rounded-lg border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">{activeJob.error}</div>
-              ) : null}
+              <h3 className="mt-3 truncate text-[13px] font-bold text-white group-hover:underline">{job.source_label}</h3>
+              <p className="mt-1 text-[11px] text-white/40">{job.clips.length} clips · {job.source_type === 'youtube' ? 'YouTube' : 'Fichier local'}</p>
+            </Link>
+          ))}
+          {!jobs.length ? (
+            <div className="col-span-full rounded-xl border border-dashed border-white/[0.1] px-5 py-10 text-center text-[12px] text-white/40">
+              Ton premier projet apparaîtra ici après l’import.
             </div>
           ) : null}
         </div>
-      </div>
-
-      {!transcriptOption?.available ? (
-        <div className="mt-3 w-full rounded-lg border border-error/30 bg-error/10 px-3 py-2 text-[12px] text-error">
-          Ajoute <code className="font-mono">OPENAI_API_KEY</code> dans le backend pour lancer le traitement.
-        </div>
-      ) : null}
+      </section>
     </form>
   );
 }

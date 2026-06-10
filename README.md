@@ -1,253 +1,288 @@
-# 🎬 Auto Short Local
+# OpenAI Playground - Auto Short Local
 
-Pipeline local pour transformer une vidéo longue en plusieurs shorts automatiquement, avec une UI React, une API FastAPI et un moteur de découpe piloté par transcription + scoring IA.
+Application locale de création de shorts à partir d'une vidéo longue. Le projet combine OpenAI, FFmpeg, FastAPI et React pour transcrire une source, sélectionner les meilleurs passages, éditer les clips et exporter des vidéos verticales avec sous-titres.
 
-## ✨ Ce que fait le projet
+![Vue d'ensemble du pipeline](docs/how-it-works.svg)
 
-- 📥 importe une vidéo locale ou une URL YouTube
-- 🎧 extrait l'audio avec `ffmpeg`
-- 📝 transcrit la vidéo avec OpenAI Whisper
-- 🧠 choisit les meilleurs moments avec un moteur highlights
-- ✂️ exporte des clips courts en MP4
-- 📚 conserve tous les artefacts par job dans `backend/data/jobs/`
+## Fonctionnalités
 
-## 🖼️ Comment ça marche
+- Import d'une vidéo locale ou d'une URL YouTube.
+- Transcription avec OpenAI Whisper.
+- Découpage automatique des audios longs en blocs de 20 minutes.
+- Sélection des passages avec OpenAI Responses API et sorties structurées.
+- Alternative locale par scoring heuristique ou Codex CLI.
+- Suivi détaillé de la progression, journaux par job et relance des traitements échoués.
+- Aperçu vertical des clips depuis la page projet.
+- Éditeur avec recadrage, timeline et calques image, vidéo et texte.
+- Sous-titres sélectionnables, déplaçables et redimensionnables.
+- Quatre modèles de sous-titres : Impact, Karaoké, Bloc et Minimal.
+- Sous-titres visibles dans les aperçus et intégrés aux exports.
+- Rendu MP4 local avec FFmpeg et vérification avec FFprobe.
 
-![Schéma du pipeline](docs/how-it-works.svg)
+## Architecture
 
-## 🧱 Stack technique
+```text
+openai-playground/
+|-- backend/
+|   |-- app/
+|   |   |-- core/
+|   |   |-- models/
+|   |   |-- providers/
+|   |   |-- routers/
+|   |   |-- services/
+|   |   `-- utils/
+|   `-- data/jobs/
+|-- docs/
+|-- frontend/
+|   `-- src/
+|-- scripts/
+|-- start.command
+|-- start.ps1
+`-- README.md
+```
 
-- Frontend: `React 19` + `Vite` + `TypeScript`
-- Backend: `FastAPI` + `Uvicorn`
-- Outils locaux: `ffmpeg`, `codex` (optionnel), `python3`, `npm`
+### Backend
 
-## 🚀 Lancement en un clic
+- FastAPI et Uvicorn.
+- OpenAI Python SDK.
+- FFmpeg et FFprobe.
+- yt-dlp pour les sources YouTube.
+- Stockage local des jobs et compositions.
 
-Le projet inclut maintenant un lanceur macOS:
+### Frontend
 
-- `start.command`
+- React 19.
+- TypeScript.
+- Vite.
+- Tailwind CSS.
+- React Router.
+- React Icons.
 
-Il fait automatiquement:
+## Prérequis
 
-- la création du venv backend si nécessaire
-- l'installation des dépendances Python si besoin
-- l'installation des dépendances frontend si besoin
-- la copie des fichiers `.env` depuis les exemples si absents
-- le démarrage du backend sur `http://127.0.0.1:8000`
-- le démarrage du frontend sur `http://127.0.0.1:5173`
+- Python 3.10 ou plus récent.
+- Node.js et npm.
+- Une clé API OpenAI.
+- FFmpeg et FFprobe.
+- Codex CLI uniquement pour le provider optionnel `codex_cli`.
 
-### Depuis Finder
+Sous Windows, `start.ps1` peut télécharger une version portable de FFmpeg si aucun binaire n'est trouvé.
 
-Double-clique sur `start.command`.
+## Configuration
 
-### Depuis le terminal
+Crée le fichier de configuration backend :
+
+### PowerShell
+
+```powershell
+Copy-Item backend/.env.example backend/.env
+notepad backend/.env
+```
+
+### macOS ou Linux
 
 ```bash
-cd /Users/anisayari/Desktop/01_Projets/projects/auto-short-local
+cp backend/.env.example backend/.env
+```
+
+Ajoute ensuite la clé :
+
+```dotenv
+OPENAI_API_KEY=sk-proj-...
+OPENAI_TRANSCRIPTION_MODEL=whisper-1
+OPENAI_HIGHLIGHT_MODEL=gpt-5.4-mini
+```
+
+Les fichiers `.env` sont ignorés par Git. Ne publie jamais une clé API dans le dépôt.
+
+Variables principales :
+
+| Variable | Description |
+| --- | --- |
+| `OPENAI_API_KEY` | Clé utilisée pour la transcription et la sélection des highlights |
+| `OPENAI_TRANSCRIPTION_MODEL` | Modèle de transcription |
+| `OPENAI_HIGHLIGHT_MODEL` | Modèle utilisé par la Responses API |
+| `FFMPEG_PATH` | Chemin explicite vers FFmpeg, facultatif |
+| `FFPROBE_PATH` | Chemin explicite vers FFprobe, facultatif |
+| `SOURCE_MAX_SECONDS` | Limite optionnelle de durée de la source |
+| `DEFAULT_CLIP_COUNT` | Nombre de clips demandé par défaut |
+| `DEFAULT_MIN_CLIP_SECONDS` | Durée minimale d'un clip |
+| `DEFAULT_MAX_CLIP_SECONDS` | Durée maximale d'un clip |
+
+## Démarrage rapide
+
+### Windows
+
+```powershell
+git clone https://github.com/anisayari/openai-playground.git
+cd openai-playground
+Copy-Item backend/.env.example backend/.env
+# Ajouter OPENAI_API_KEY dans backend/.env
+.\start.ps1
+```
+
+Le script :
+
+1. crée l'environnement Python ;
+2. installe les dépendances backend et frontend ;
+3. détecte ou installe FFmpeg et FFprobe ;
+4. démarre l'API sur `http://127.0.0.1:8000` ;
+5. démarre l'interface sur `http://127.0.0.1:5173`.
+
+Pour éviter de réinstaller les dépendances :
+
+```powershell
+.\start.ps1 -SkipInstall
+```
+
+### macOS
+
+```bash
+git clone https://github.com/anisayari/openai-playground.git
+cd openai-playground
+cp backend/.env.example backend/.env
+# Ajouter OPENAI_API_KEY dans backend/.env
+chmod +x start.command
 ./start.command
 ```
 
-Logs runtime:
+Le lanceur macOS utilise les ports `8000` et `5173` et écrit les journaux dans `.run/`.
 
-- backend: `.run/backend.log`
-- frontend: `.run/frontend.log`
-
-Pour arrêter les deux services: `Ctrl+C` dans la fenêtre ouverte par le lanceur.
-
-## 🛠️ Lancement manuel
+## Démarrage manuel
 
 ### Backend
 
 ```bash
-cd /Users/anisayari/Desktop/01_Projets/projects/auto-short-local/backend
-python3 -m venv .venv
-source .venv/bin/activate
+cd backend
+python -m venv .venv
+```
+
+Activation sous Windows :
+
+```powershell
+.\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-cp .env.example .env
 python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Backend:
+Activation sous macOS ou Linux :
 
-- API: `http://127.0.0.1:8000`
-- Healthcheck: `http://127.0.0.1:8000/health`
-- Docs Swagger: `http://127.0.0.1:8000/docs`
+```bash
+source .venv/bin/activate
+pip install -r requirements.txt
+python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
 
 ### Frontend
 
 ```bash
-cd /Users/anisayari/Desktop/01_Projets/projects/auto-short-local/frontend
+cd frontend
 npm install
-cp .env.example .env.local
 npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
-Frontend:
+## Utilisation
 
-- UI: `http://127.0.0.1:5173`
+1. Ouvre `http://127.0.0.1:5173`.
+2. Colle une URL YouTube ou sélectionne un fichier vidéo.
+3. Choisis le nombre et la durée des clips.
+4. Lance l'analyse OpenAI.
+5. Ouvre un projet pour prévisualiser les passages retenus.
+6. Ouvre un clip dans l'éditeur.
+7. Sélectionne le calque de sous-titres pour le déplacer ou le redimensionner.
+8. Choisis un modèle de sous-titres et ajoute éventuellement des médias ou du texte.
+9. Lance le rendu final et télécharge le MP4.
 
-## ✅ Prérequis
-
-### Obligatoires
-
-- `python3`
-- `npm`
-- `ffmpeg`
-
-### Recommandés / conditionnels
-
-- `codex` pour le provider highlights `codex_cli`
-
-Vérification rapide:
-
-```bash
-python3 --version
-npm --version
-ffmpeg -version
-codex --version
-```
-
-## ⚙️ Configuration
-
-### Backend
-
-Fichier: `backend/.env`
-
-Basé sur: `backend/.env.example`
-
-Variables importantes:
-
-| Variable | Usage |
-| --- | --- |
-| `APP_HOST` | Host du backend |
-| `APP_PORT` | Port du backend |
-| `CORS_ORIGINS` | Origins autorisées pour le front |
-| `OPENAI_API_KEY` | Transcription `whisper-1` |
-| `OPENROUTER_API_KEY` | Provider highlights via OpenRouter |
-| `DEEPGRAM_API_KEY` | Provider STT Deepgram |
-| `ASSEMBLYAI_API_KEY` | Provider STT AssemblyAI |
-| `YOUTUBE_TRANSCRIPT_LANGS` | Langues à tenter pour YouTube |
-| `SOURCE_MAX_SECONDS` | Limite optionnelle de durée source pour les tests |
-| `DEFAULT_CLIP_COUNT` | Nombre de clips par défaut |
-| `DEFAULT_MIN_CLIP_SECONDS` | Durée mini d'un clip |
-| `DEFAULT_MAX_CLIP_SECONDS` | Durée maxi d'un clip |
-
-### Frontend
-
-Fichier: `frontend/.env.local`
-
-Basé sur: `frontend/.env.example`
-
-| Variable | Usage |
-| --- | --- |
-| `VITE_API_BASE_URL` | URL du backend FastAPI |
-
-## 🧠 Providers disponibles
-
-### Transcription
-
-- `openai`: transcription via OpenAI Whisper
-
-### Highlights
-
-- `heuristic`: scoring local simple
-- `openrouter`: classement via endpoint compatible OpenAI
-- `codex_cli`: analyse via `codex` installé localement
-
-## 🔄 Workflow utilisateur
-
-1. Ouvrir l'interface web.
-2. Choisir une source YouTube ou uploader une vidéo.
-3. Sélectionner un ou plusieurs providers de transcription.
-4. Choisir le moteur de sélection des highlights.
-5. Définir le nombre de clips et les durées min/max.
-6. Lancer le job.
-7. Laisser le backend télécharger, transcrire, analyser puis découper.
-8. Récupérer les clips générés depuis l'UI ou les artefacts du job.
-
-## 🧪 Pipeline interne
-
-1. `download_video` ou `ingest_upload`
-2. `extract_audio`
-3. `transcription`
-4. `highlight_analysis`
-5. `cut_clips`
-
-Le backend expose ces étapes au frontend pour afficher l'avancement du job.
-
-## 📁 Structure du projet
+## Pipeline
 
 ```text
-auto-short-local/
-├── backend/
-│   ├── app/
-│   │   ├── core/
-│   │   ├── models/
-│   │   ├── providers/
-│   │   ├── routers/
-│   │   ├── services/
-│   │   └── utils/
-│   └── data/jobs/
-├── docs/
-├── frontend/
-│   ├── public/
-│   └── src/
-├── scripts/
-├── start.command
-└── README.md
+Source vidéo
+  -> extraction audio FFmpeg
+  -> transcription OpenAI
+  -> fenêtres candidates
+  -> classement OpenAI structuré
+  -> génération des clips
+  -> composition et sous-titres
+  -> export MP4
 ```
 
-## 📦 Où sont stockés les fichiers
-
-Chaque job écrit ses artefacts dans:
+Les artefacts sont enregistrés dans :
 
 ```text
 backend/data/jobs/<job_id>/
 ```
 
-On y retrouve généralement:
+Ce dossier peut contenir la source, les morceaux audio, le transcript, les compositions JSON, les médias ajoutés et les clips exportés.
 
-- la vidéo source
-- l'audio extrait
-- les transcripts générés
-- les JSON intermédiaires
-- les clips MP4 exportés
+## API
 
-## ⚠️ Notes importantes
+Une fois le backend démarré :
 
-- Le pipeline utilise OpenAI Whisper comme moteur de transcription unique.
-- Le provider `openrouter` nécessite une clé API valide.
-- Le provider `codex_cli` suppose une installation locale de `codex` déjà authentifiée.
-- Le pipeline coupe des segments pertinents, mais ne fait pas encore de recadrage vertical automatique.
+- API : `http://127.0.0.1:8000`
+- Swagger : `http://127.0.0.1:8000/docs`
+- Santé : `http://127.0.0.1:8000/health`
+- Rapport détaillé : `http://127.0.0.1:8000/api/health/report`
 
-## 🧯 Dépannage
+Routes principales :
+
+```text
+POST /api/jobs/youtube
+POST /api/jobs/upload
+GET  /api/jobs
+GET  /api/jobs/<job_id>
+POST /api/jobs/<job_id>/retry
+GET  /api/jobs/<job_id>/logs
+GET  /api/jobs/<job_id>/transcript
+GET  /api/jobs/<job_id>/clips/<clip_index>/composition
+PUT  /api/jobs/<job_id>/clips/<clip_index>/composition
+POST /api/jobs/<job_id>/clips/<clip_index>/render
+```
+
+## Vérifications
+
+```bash
+cd frontend
+npm run lint
+npm run build
+```
+
+```bash
+cd backend
+python -m compileall -q app
+```
+
+Le tableau de santé de l'application contrôle également OpenAI, FFmpeg, FFprobe, yt-dlp, SQLite et les routes principales.
+
+## Dépannage
+
+### `Module not found: Can't resolve 'react-icons/fa6'`
+
+```bash
+cd frontend
+npm install
+```
+
+### FFmpeg ou FFprobe introuvable
+
+Sous Windows, relance `start.ps1`. Tu peux aussi configurer les chemins explicitement :
+
+```dotenv
+FFMPEG_PATH=C:\chemin\vers\ffmpeg.exe
+FFPROBE_PATH=C:\chemin\vers\ffprobe.exe
+```
 
 ### Le backend ne démarre pas
 
-- Vérifie que `backend/.env` existe.
-- Vérifie que le port `8000` n'est pas déjà utilisé.
-- Vérifie que les dépendances Python sont installées dans `backend/.venv`.
+- vérifie `backend/.env` ;
+- vérifie que le port `8000` est libre ;
+- consulte `backend/data/logs/backend.stderr.log`.
 
 ### Le frontend ne démarre pas
 
-- Vérifie que `frontend/.env.local` existe.
-- Vérifie que le port `5173` n'est pas déjà utilisé.
-- Relance `npm install` dans `frontend/`.
+- exécute `npm install` dans `frontend/` ;
+- vérifie que le port `5173` est libre ;
+- consulte `backend/data/logs/frontend.stderr.log`.
 
-### Les jobs YouTube échouent
+## Licence
 
-- Vérifie que l'URL YouTube est accessible.
-- Relance `./start.command` pour forcer l'installation du `yt-dlp` embarqué dans le backend.
-
-### Les clips ne sont pas exportés
-
-- Vérifie que `ffmpeg` est installé.
-- Consulte `.run/backend.log` ou les artefacts du job concerné.
-
-## 🗺️ Roadmap possible
-
-- recadrage vertical automatique
-- export sous-titres incrustés
-- file d'attente de jobs plus robuste
-- presets TikTok / Reels / Shorts
-- comparaison qualitative plus fine entre providers STT
+Aucune licence n'est définie pour le moment.

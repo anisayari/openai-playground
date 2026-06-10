@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import sys
 import time
+import shutil
 from pathlib import Path
+from typing import Callable
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -10,9 +12,12 @@ from openai import OpenAI
 from youtube_transcript_api import YouTubeTranscriptApi
 
 from app.core.config import Settings
+from app.core.logging import job_log
 from app.models.schemas import TranscriptRunSummary, TranscriptSegment
 from app.utils.fs import write_json
 from app.utils.process import run_command
+
+OPENAI_CHUNK_SECONDS = 20 * 60
 
 
 def extract_youtube_video_id(url: str) -> str | None:
@@ -183,6 +188,7 @@ def openai_transcription_provider(
     audio_path: Path,
     settings: Settings,
     job_dir: Path,
+    progress_callback: Callable[[int, int], None] | None = None,
 ) -> tuple[TranscriptRunSummary, list[TranscriptSegment]]:
     started = time.perf_counter()
     if not settings.openai_api_key:
@@ -193,19 +199,94 @@ def openai_transcription_provider(
 
     try:
         client = OpenAI(api_key=settings.openai_api_key)
-        with audio_path.open("rb") as audio_file:
-            response = client.audio.transcriptions.create(
-                model=settings.openai_transcription_model,
-                file=audio_file,
-                response_format="verbose_json",
-                timestamp_granularities=["segment"],
+        job_id = job_dir.name
+        chunks_dir = job_dir / "audio" / "openai-chunks"
+        if chunks_dir.exists():
+            shutil.rmtree(chunks_dir)
+        chunks_dir.mkdir(parents=True, exist_ok=True)
+        chunk_pattern = chunks_dir / "chunk-%04d.mp3"
+        run_command(
+            [
+                "ffmpeg",
+                "-y",
+                "-i",
+                str(audio_path),
+                "-map",
+                "0:a:0",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-c:a",
+                "libmp3lame",
+                "-b:a",
+                "48k",
+                "-f",
+                "segment",
+                "-segment_time",
+                str(OPENAI_CHUNK_SECONDS),
+                "-reset_timestamps",
+                "1",
+                str(chunk_pattern),
+            ],
+            job_id=job_id,
+        )
+        chunk_paths = sorted(chunks_dir.glob("chunk-*.mp3"))
+        if not chunk_paths:
+            raise RuntimeError("No audio chunk was generated for transcription.")
+
+        job_log(
+            job_id,
+            "transcription.chunks_ready",
+            f"{len(chunk_paths)} audio chunks generated.",
+            chunk_count=len(chunk_paths),
+            chunk_seconds=OPENAI_CHUNK_SECONDS,
+            total_bytes=sum(path.stat().st_size for path in chunk_paths),
+        )
+
+        segments: list[TranscriptSegment] = []
+        language: str | None = None
+        for index, chunk_path in enumerate(chunk_paths):
+            job_log(
+                job_id,
+                "transcription.chunk_start",
+                f"Transcribing chunk {index + 1}/{len(chunk_paths)}.",
+                chunk_index=index + 1,
+                chunk_count=len(chunk_paths),
+                size_bytes=chunk_path.stat().st_size,
             )
-        data = response.model_dump() if hasattr(response, "model_dump") else dict(response)
-        segments = [
-            TranscriptSegment(start=float(item["start"]), end=float(item["end"]), text=str(item["text"]).strip())
-            for item in data.get("segments", [])
-            if str(item.get("text", "")).strip()
-        ]
+            with chunk_path.open("rb") as audio_file:
+                response = client.audio.transcriptions.create(
+                    model=settings.openai_transcription_model,
+                    file=audio_file,
+                    response_format="verbose_json",
+                    timestamp_granularities=["segment"],
+                )
+            data = response.model_dump() if hasattr(response, "model_dump") else dict(response)
+            if not language:
+                language = data.get("language")
+            offset = index * OPENAI_CHUNK_SECONDS
+            chunk_segments = [
+                TranscriptSegment(
+                    start=offset + float(item["start"]),
+                    end=offset + float(item["end"]),
+                    text=str(item["text"]).strip(),
+                )
+                for item in data.get("segments", [])
+                if str(item.get("text", "")).strip()
+            ]
+            segments.extend(chunk_segments)
+            job_log(
+                job_id,
+                "transcription.chunk_complete",
+                f"Chunk {index + 1}/{len(chunk_paths)} transcribed.",
+                chunk_index=index + 1,
+                chunk_count=len(chunk_paths),
+                segment_count=len(chunk_segments),
+            )
+            if progress_callback:
+                progress_callback(index + 1, len(chunk_paths))
+
         transcript_path = persist_transcript(job_dir, "openai", segments)
         elapsed = time.perf_counter() - started
         return (
@@ -213,7 +294,7 @@ def openai_transcription_provider(
                 provider="openai",
                 ok=True,
                 elapsed_seconds=elapsed,
-                language=data.get("language"),
+                language=language,
                 segment_count=len(segments),
                 character_count=transcript_char_count(segments),
                 transcript_path=transcript_path,
@@ -222,6 +303,7 @@ def openai_transcription_provider(
         )
     except Exception as exc:  # noqa: BLE001
         elapsed = time.perf_counter() - started
+        job_log(job_dir.name, "transcription.error", str(exc), level=40)
         return (
             TranscriptRunSummary(provider="openai", ok=False, elapsed_seconds=elapsed, error=str(exc)),
             [],

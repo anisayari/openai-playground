@@ -5,11 +5,23 @@ import tempfile
 from pathlib import Path
 from typing import Iterable
 
-import httpx
+from openai import OpenAI
+from pydantic import BaseModel
 
 from app.core.config import Settings
 from app.models.schemas import HighlightCandidate, TranscriptSegment
 from app.utils.process import run_command
+
+
+class RankedHighlight(BaseModel):
+    id: int
+    title: str
+    reason: str
+    score: float
+
+
+class HighlightSelection(BaseModel):
+    clips: list[RankedHighlight]
 
 
 def build_candidate_windows(
@@ -102,8 +114,7 @@ def llm_prompt(candidates: list[HighlightCandidate], clip_count: int) -> str:
 
     return (
         "You are selecting the best short-form clips from a long-form transcript.\n"
-        "Return JSON only with a top-level key `clips`.\n"
-        "Each clip must have: id, title, reason, score.\n"
+        "Use each candidate id exactly as provided and score each selected clip from 0 to 10.\n"
         f"Select at most {clip_count} clips. Prefer clips that are self-contained, emotionally clear, "
         "useful on social media, and understandable without extra setup.\n\n"
         f"Candidates:\n{json.dumps(candidate_rows, ensure_ascii=False, indent=2)}"
@@ -134,51 +145,47 @@ def highlight_schema() -> dict:
     }
 
 
-def openrouter_highlights(
+def openai_highlights(
     settings: Settings,
     candidates: list[HighlightCandidate],
     clip_count: int,
     model: str | None,
 ) -> list[HighlightCandidate]:
-    if not settings.openrouter_api_key:
-        raise RuntimeError("OPENROUTER_API_KEY is missing.")
+    if not settings.openai_api_key:
+        raise RuntimeError("OPENAI_API_KEY is missing.")
+    if not candidates:
+        return []
 
-    prompt = llm_prompt(candidates, clip_count)
-    payload = {
-        "model": model or settings.openrouter_default_model,
-        "messages": [
-            {"role": "system", "content": "You return strict JSON and nothing else."},
-            {"role": "user", "content": prompt},
-        ],
-        "response_format": {"type": "json_object"},
-    }
+    client = OpenAI(api_key=settings.openai_api_key)
+    response = client.responses.parse(
+        model=model or settings.openai_highlight_model,
+        instructions=(
+            "You are an expert short-form video editor. Select only candidates that can stand alone "
+            "and write concise French titles and reasons when the transcript is in French."
+        ),
+        input=llm_prompt(candidates, clip_count),
+        text_format=HighlightSelection,
+        max_output_tokens=2000,
+        store=False,
+        timeout=120.0,
+    )
+    parsed = response.output_parsed
+    if parsed is None:
+        raise RuntimeError("OpenAI did not return a structured highlight selection.")
 
-    headers = {
-        "Authorization": f"Bearer {settings.openrouter_api_key}",
-        "Content-Type": "application/json",
-        "HTTP-Referer": "http://localhost",
-        "X-Title": "auto-short-local",
-    }
-    with httpx.Client(timeout=120.0) as client:
-        response = client.post(f"{settings.openrouter_base_url}/chat/completions", json=payload, headers=headers)
-        response.raise_for_status()
-        data = response.json()
-
-    content = data["choices"][0]["message"]["content"]
-    parsed = json.loads(content)
     ranked: list[HighlightCandidate] = []
     by_id = {idx + 1: candidate for idx, candidate in enumerate(candidates)}
-    for row in parsed.get("clips", []):
-        source = by_id.get(int(row["id"]))
+    for row in parsed.clips:
+        source = by_id.get(row.id)
         if not source:
             continue
         ranked.append(
             HighlightCandidate(
                 start=source.start,
                 end=source.end,
-                score=float(row.get("score", source.score)),
-                title=row.get("title", source.title),
-                reason=row.get("reason", source.reason),
+                score=row.score,
+                title=row.title,
+                reason=row.reason,
                 transcript_excerpt=source.transcript_excerpt,
             )
         )
