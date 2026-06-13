@@ -11,6 +11,8 @@ import express, {
 } from "express";
 import multer from "multer";
 import OpenAI, { toFile } from "openai";
+import { journal } from "./local-journal";
+import { localUsage } from "./local-usage";
 
 const app = express();
 const port = Number(process.env.PORT || 8787);
@@ -23,6 +25,30 @@ const upload = multer({
 
 app.use(express.json({ limit: "4mb" }));
 app.use(cookieParser());
+app.use("/api", (req, res, next) => {
+  if (req.path.startsWith("/journal")) return next();
+  const startedAt = Date.now();
+  res.on("finish", () => {
+    journal.write({
+      level: res.statusCode >= 500 ? "error" : res.statusCode >= 400 ? "warn" : "info",
+      category: "api",
+      action: "request",
+      summary: `${req.method} ${req.originalUrl} · ${res.statusCode}`,
+      sessionId: req.cookies?.[sessionCookie],
+      data: {
+        method: req.method,
+        path: req.originalUrl,
+        status: res.statusCode,
+        durationMs: Date.now() - startedAt,
+      },
+    });
+  });
+  next();
+});
+
+function contentData(data: Record<string, unknown>) {
+  return journal.contentLogging ? data : {};
+}
 
 function getSessionId(req: Request, res: Response) {
   const existing = req.cookies?.[sessionCookie] as string | undefined;
@@ -143,6 +169,82 @@ app.get("/api/health", (_req, res) => {
   res.json({ ok: true, service: "open-studio-api" });
 });
 
+app.get("/api/journal/status", (_req, res) => {
+  res.json(journal.status());
+});
+
+app.get("/api/journal/recent", (req, res) => {
+  res.json({
+    entries: journal.recent(Number(req.query.limit || 50)),
+  });
+});
+
+app.get("/api/journal/files/:name", (req, res) => {
+  const filePath = journal.resolveFile(req.params.name);
+  if (!filePath) {
+    return res.status(404).json({ error: "Log file not found." });
+  }
+  res.download(filePath);
+});
+
+app.get("/api/journal/export", async (_req, res, next) => {
+  try {
+    const files = journal.listFiles().reverse();
+    const filename = `open-studio-history-${new Date().toISOString().slice(0, 10)}.jsonl`;
+    res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    for (const file of files) {
+      const filePath = journal.resolveFile(file.name);
+      if (!filePath) continue;
+      for await (const chunk of fs.createReadStream(filePath)) {
+        res.write(chunk);
+      }
+    }
+    res.end();
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.delete("/api/journal", (_req, res) => {
+  const deletedFiles = journal.clear();
+  const entry = journal.write({
+    level: "info",
+    category: "journal",
+    action: "cleared",
+    summary: `Local history cleared · ${deletedFiles} file(s) removed`,
+  });
+  res.json({ ok: true, deletedFiles, entry });
+});
+
+app.get("/api/usage", (req, res) => {
+  res.json(localUsage.summary(Number(req.query.days || 30)));
+});
+
+app.get("/api/usage/export", (_req, res, next) => {
+  const filePath = localUsage.exportPath();
+  if (!filePath) {
+    res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+    res.setHeader(
+      "Content-Disposition",
+      'attachment; filename="open-studio-usage.jsonl"',
+    );
+    return res.send("");
+  }
+  res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+  res.setHeader(
+    "Content-Disposition",
+    'attachment; filename="open-studio-usage.jsonl"',
+  );
+  const stream = fs.createReadStream(filePath);
+  stream.on("error", next);
+  stream.pipe(res);
+});
+
+app.delete("/api/usage", (_req, res) => {
+  res.json({ ok: true, deleted: localUsage.clear() });
+});
+
 app.get("/api/settings/status", (req, res) => {
   const sessionId = getSessionId(req, res);
   res.json({
@@ -170,6 +272,14 @@ app.post("/api/settings/key", async (req, res, next) => {
     const models = await client.models.list();
     const sessionId = getSessionId(req, res);
     sessionKeys.set(sessionId, apiKey);
+    journal.write({
+      level: "info",
+      category: "settings",
+      action: "api_key_activated",
+      summary: "OpenAI API key tested and activated",
+      sessionId,
+      data: { modelsVisible: models.data.length },
+    });
 
     res.json({
       ok: true,
@@ -184,6 +294,13 @@ app.post("/api/settings/key", async (req, res, next) => {
 app.delete("/api/settings/key", (req, res) => {
   const sessionId = getSessionId(req, res);
   sessionKeys.delete(sessionId);
+  journal.write({
+    level: "info",
+    category: "settings",
+    action: "api_key_removed",
+    summary: "Session API key removed",
+    sessionId,
+  });
   res.json({
     ok: true,
     configured: Boolean(process.env.OPENAI_API_KEY),
@@ -191,6 +308,11 @@ app.delete("/api/settings/key", (req, res) => {
 });
 
 app.post("/api/chat", async (req, res, next) => {
+  const startedAt = Date.now();
+  let prompt = "";
+  let modelName = "";
+  let assistantText = "";
+  let sessionId: string | undefined;
   try {
     const client = getClient(req, res);
     const {
@@ -200,7 +322,11 @@ app.post("/api/chat", async (req, res, next) => {
       instructions,
     } = req.body ?? {};
 
-    if (!String(message || "").trim()) {
+    prompt = String(message || "").trim();
+    modelName = String(model);
+    sessionId = getSessionId(req, res);
+
+    if (!prompt) {
       return res.status(400).json({ error: "The message is empty." });
     }
 
@@ -212,7 +338,7 @@ app.post("/api/chat", async (req, res, next) => {
 
     const stream = await client.responses.create({
       model,
-      input: String(message),
+      input: prompt,
       instructions:
         String(instructions || "").trim() ||
         "You are a helpful, accurate, and natural assistant. Reply in the user's language.",
@@ -223,10 +349,35 @@ app.post("/api/chat", async (req, res, next) => {
 
     for await (const event of stream) {
       if (event.type === "response.output_text.delta") {
+        assistantText += event.delta;
         res.write(`${JSON.stringify({ type: "delta", text: event.delta })}\n`);
       }
 
       if (event.type === "response.completed") {
+        localUsage.recordText({
+          category: "chat",
+          operation: "response",
+          model: modelName,
+          usage: event.response.usage,
+          details: { responseId: event.response.id },
+        });
+        journal.write({
+          level: "info",
+          category: "chat",
+          action: "completed",
+          summary: `Chat response completed with ${modelName}`,
+          sessionId,
+          data: {
+            model: modelName,
+            responseId: event.response.id,
+            usage: event.response.usage,
+            durationMs: Date.now() - startedAt,
+            ...contentData({
+              prompt,
+              response: assistantText || event.response.output_text,
+            }),
+          },
+        });
         res.write(
           `${JSON.stringify({
             type: "done",
@@ -237,6 +388,18 @@ app.post("/api/chat", async (req, res, next) => {
       }
 
       if (event.type === "error") {
+        journal.write({
+          level: "error",
+          category: "chat",
+          action: "stream_error",
+          summary: event.message || "Chat streaming error",
+          sessionId,
+          data: {
+            model: modelName,
+            durationMs: Date.now() - startedAt,
+            ...contentData({ prompt, partialResponse: assistantText }),
+          },
+        });
         res.write(
           `${JSON.stringify({
             type: "error",
@@ -250,6 +413,17 @@ app.post("/api/chat", async (req, res, next) => {
   } catch (error) {
     if (res.headersSent) {
       const apiError = cleanApiError(error);
+      journal.error(error, {
+        category: "chat",
+        action: "failed",
+        summary: apiError.message,
+        sessionId,
+        data: {
+          model: modelName,
+          durationMs: Date.now() - startedAt,
+          ...contentData({ prompt, partialResponse: assistantText }),
+        },
+      });
       res.write(
         `${JSON.stringify({ type: "error", error: apiError.message })}\n`,
       );
@@ -260,6 +434,7 @@ app.post("/api/chat", async (req, res, next) => {
 });
 
 app.post("/api/voice", upload.single("audio"), async (req, res, next) => {
+  const startedAt = Date.now();
   try {
     if (!req.file) {
       return res.status(400).json({ error: "No recording received." });
@@ -270,6 +445,7 @@ app.post("/api/voice", upload.single("audio"), async (req, res, next) => {
     const voice = String(req.body.voice || "marin");
     const previousResponseId = String(req.body.previousResponseId || "");
     const filename = req.file.originalname || "recording.webm";
+    const sessionId = getSessionId(req, res);
 
     const transcription = await client.audio.transcriptions.create({
       model: "gpt-4o-transcribe",
@@ -313,6 +489,37 @@ app.post("/api/voice", upload.single("audio"), async (req, res, next) => {
     });
 
     const audio = Buffer.from(await speech.arrayBuffer()).toString("base64");
+    localUsage.recordVoice({
+      model,
+      responseUsage: response.usage,
+      transcriptionUsage:
+        transcription.usage && "input_tokens" in transcription.usage
+          ? transcription.usage
+          : undefined,
+      details: {
+        responseId: response.id,
+        voice,
+      },
+    });
+    journal.write({
+      level: "info",
+      category: "voice",
+      action: "completed",
+      summary: `Voice response completed with ${model} and ${voice}`,
+      sessionId,
+      data: {
+        model,
+        voice,
+        responseId: response.id,
+        sourceAudioBytes: req.file.size,
+        generatedAudioBytes: Buffer.byteLength(audio, "base64"),
+        durationMs: Date.now() - startedAt,
+        ...contentData({
+          transcript: transcription.text,
+          response: answer,
+        }),
+      },
+    });
     res.json({
       transcript: transcription.text,
       answer,
@@ -326,6 +533,7 @@ app.post("/api/voice", upload.single("audio"), async (req, res, next) => {
 });
 
 app.post("/api/images/generate", async (req, res, next) => {
+  const startedAt = Date.now();
   try {
     const client = getClient(req, res);
     const {
@@ -343,11 +551,14 @@ app.post("/api/images/generate", async (req, res, next) => {
     }
 
     const normalizedFormat = normalizeImageFormat(outputFormat);
+    const normalizedQuality = normalizeImageQuality(quality);
+    const normalizedSize = normalizeImageSize(size);
+    const sessionId = getSessionId(req, res);
     const request: OpenAI.Images.ImageGenerateParamsNonStreaming = {
       model,
       prompt: String(prompt),
-      quality: normalizeImageQuality(quality),
-      size: normalizeImageSize(size),
+      quality: normalizedQuality,
+      size: normalizedSize,
       output_format: normalizedFormat,
       background: normalizeImageBackground(background),
       ...(normalizedFormat === "png"
@@ -357,10 +568,41 @@ app.post("/api/images/generate", async (req, res, next) => {
     const result = await client.images.generate(request);
     const image = result.data?.[0]?.b64_json;
     if (!image) throw new Error("The API did not return an image.");
+    localUsage.recordImage({
+      operation: "generation",
+      model: String(model),
+      usage: result.usage,
+      details: {
+        quality: result.quality || normalizedQuality,
+        size: result.size || normalizedSize,
+      },
+    });
+    journal.write({
+      level: "info",
+      category: "image",
+      action: "generated",
+      summary: `Image generated · ${normalizedSize} · ${normalizedQuality}`,
+      sessionId,
+      data: {
+        model,
+        quality: normalizedQuality,
+        size: normalizedSize,
+        outputFormat: normalizedFormat,
+        background: normalizeImageBackground(background),
+        outputCompression:
+          normalizedFormat === "png"
+            ? null
+            : normalizeCompression(outputCompression),
+        imageBytes: Buffer.byteLength(image, "base64"),
+        durationMs: Date.now() - startedAt,
+        ...contentData({ prompt: String(prompt) }),
+      },
+    });
 
     res.json({
       image,
       mimeType: `image/${normalizedFormat}`,
+      usage: result.usage,
     });
   } catch (error) {
     next(error);
@@ -371,18 +613,32 @@ app.post(
   "/api/images/edit",
   upload.fields([
     { name: "image", maxCount: 1 },
+    { name: "reference", maxCount: 15 },
     { name: "mask", maxCount: 1 },
   ]),
   async (req, res, next) => {
+    const startedAt = Date.now();
     try {
       const files = req.files as
         | Record<string, Express.Multer.File[]>
         | undefined;
       const imageFile = files?.image?.[0];
+      const referenceFiles = files?.reference || [];
       const maskFile = files?.mask?.[0];
+      const inputFiles = [
+        ...(imageFile ? [imageFile] : []),
+        ...referenceFiles,
+      ];
 
-      if (!imageFile) {
-        return res.status(400).json({ error: "Add an image to edit." });
+      if (inputFiles.length === 0) {
+        return res.status(400).json({
+          error: "Add a source image or at least one reference image.",
+        });
+      }
+      if (maskFile && !imageFile) {
+        return res.status(400).json({
+          error: "A selection mask requires a primary source image.",
+        });
       }
 
       const prompt = String(req.body.prompt || "").trim();
@@ -392,14 +648,25 @@ app.post(
 
       const client = getClient(req, res);
       const outputFormat = normalizeImageFormat(req.body.outputFormat);
+      const quality = normalizeImageQuality(req.body.quality);
+      const size = normalizeImageSize(req.body.size);
+      const sessionId = getSessionId(req, res);
+      const model = String(req.body.model || "gpt-image-2");
+      const workflow =
+        String(req.body.workflow) === "reference" ? "reference" : "edit";
+      const imageUploads = await Promise.all(
+        inputFiles.map((file) =>
+          toFile(file.buffer, file.originalname, {
+            type: file.mimetype,
+          }),
+        ),
+      );
       const request: OpenAI.Images.ImageEditParamsNonStreaming = {
-        model: String(req.body.model || "gpt-image-2"),
-        image: await toFile(imageFile.buffer, imageFile.originalname, {
-          type: imageFile.mimetype,
-        }),
+        model,
+        image: imageUploads.length === 1 ? imageUploads[0] : imageUploads,
         prompt,
-        quality: normalizeImageQuality(req.body.quality),
-        size: normalizeImageSize(req.body.size),
+        quality,
+        size,
         output_format: outputFormat,
         background: normalizeImageBackground(req.body.background),
         ...(outputFormat === "png"
@@ -421,10 +688,59 @@ app.post(
       const result = await client.images.edit(request);
       const image = result.data?.[0]?.b64_json;
       if (!image) throw new Error("The API did not return an edited image.");
+      localUsage.recordImage({
+        operation: workflow === "reference" ? "reference" : "edit",
+        model,
+        usage: result.usage,
+        details: {
+          quality: result.quality || quality,
+          size: result.size || size,
+          referenceImages: referenceFiles.length,
+          maskIncluded: Boolean(maskFile),
+        },
+      });
+      journal.write({
+        level: "info",
+        category: "image",
+        action: workflow === "reference" ? "referenced" : "edited",
+        summary:
+          workflow === "reference"
+            ? `Image created from ${referenceFiles.length} reference(s) · ${size} · ${quality}`
+            : `Image edited · ${size} · ${quality}`,
+        sessionId,
+        data: {
+          model,
+          quality,
+          size,
+          outputFormat,
+          background: normalizeImageBackground(req.body.background),
+          outputCompression:
+            outputFormat === "png"
+              ? null
+              : normalizeCompression(req.body.outputCompression),
+          sourceImage: imageFile
+            ? {
+                name: imageFile.originalname,
+                mimeType: imageFile.mimetype,
+                bytes: imageFile.size,
+              }
+            : null,
+          referenceImages: referenceFiles.map((file) => ({
+            name: file.originalname,
+            mimeType: file.mimetype,
+            bytes: file.size,
+          })),
+          maskIncluded: Boolean(maskFile),
+          imageBytes: Buffer.byteLength(image, "base64"),
+          durationMs: Date.now() - startedAt,
+          ...contentData({ prompt }),
+        },
+      });
 
       res.json({
         image,
         mimeType: `image/${outputFormat}`,
+        usage: result.usage,
       });
     } catch (error) {
       next(error);
@@ -442,9 +758,22 @@ if (fs.existsSync(distPath)) {
 }
 
 app.use(
-  (error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  (error: unknown, req: Request, res: Response, _next: NextFunction) => {
     const apiError = cleanApiError(error);
     console.error("[api]", apiError);
+    journal.error(error, {
+      category: "api",
+      action: "error",
+      summary: apiError.message,
+      sessionId: req.cookies?.[sessionCookie],
+      data: {
+        method: req.method,
+        path: req.originalUrl,
+        status: apiError.status,
+        code: apiError.code,
+        requestId: apiError.requestId,
+      },
+    });
     res.status(apiError.status).json({
       error: apiError.message,
       code: apiError.code,
@@ -454,5 +783,18 @@ app.use(
 );
 
 app.listen(port, "127.0.0.1", () => {
+  journal.write({
+    level: "info",
+    category: "server",
+    action: "started",
+    summary: `Open Studio API started on port ${port}`,
+    data: {
+      port,
+      logDirectory: journal.directory,
+      contentLogging: journal.contentLogging,
+      maxFileBytes: journal.maxFileBytes,
+      usageDirectory: localUsage.directory,
+    },
+  });
   console.log(`Open Studio API: http://127.0.0.1:${port}`);
 });

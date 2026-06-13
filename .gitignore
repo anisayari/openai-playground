@@ -5,8 +5,11 @@ dist/
 *.log
 .DS_Store
 output/
+data/logs/
+data/usage/
 .playwright-mcp/
 coverage/
+.test-tmp/
 __pycache__/
 *.pyc
 .pytest_cache/

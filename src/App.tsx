@@ -1,11 +1,16 @@
 import {
   ArrowDownToLine,
   ArrowUp,
+  BarChart3,
+  BoxSelect,
   Brush,
   Check,
   ChevronDown,
   CircleStop,
+  FileText,
+  History,
   Image as ImageIcon,
+  Images,
   KeyRound,
   LoaderCircle,
   Menu,
@@ -15,15 +20,19 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Redo2,
+  RefreshCw,
   Send,
   Settings,
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Undo2,
   Upload,
   Volume2,
   WandSparkles,
   X,
+  Eraser,
 } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -34,7 +43,11 @@ import {
 } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import ImageEditor, { type ImageEditorHandle } from "./ImageEditor";
+import ImageEditor, {
+  type ImageEditorHandle,
+  type ImageEditorHistory,
+  type ImageSelectionTool,
+} from "./ImageEditor";
 
 type Mode = "chat" | "voice" | "image";
 type Message = { id: string; role: "user" | "assistant"; content: string };
@@ -42,6 +55,73 @@ type VoiceTurn = { id: string; transcript: string; answer: string; audio: string
 type ApiStatus = {
   configured: boolean;
   source: "session" | "environment" | "none";
+};
+type JournalEntry = {
+  id: string;
+  timestamp: string;
+  level: "info" | "warn" | "error";
+  category: string;
+  action: string;
+  summary: string;
+};
+type JournalStatus = {
+  directory: string;
+  contentLogging: boolean;
+  maxFileBytes: number;
+  totalBytes: number;
+  eventCount: number;
+  lastEventAt: string | null;
+  files: Array<{
+    name: string;
+    size: number;
+    modifiedAt: string;
+  }>;
+};
+type ReferenceImage = {
+  id: string;
+  file: File;
+  preview: string;
+};
+type ImageIteration = {
+  id: string;
+  image: string;
+  prompt: string;
+  format: string;
+  kind: "generated" | "referenced" | "edited";
+};
+type UsageCategory = "chat" | "voice" | "image";
+type UsageBreakdown = {
+  category: UsageCategory;
+  color: string;
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+  estimatedCostUsd: number;
+};
+type UsageSummary = {
+  directory: string;
+  filePath: string;
+  days: number;
+  pricingSnapshot: string;
+  totals: {
+    requests: number;
+    inputTokens: number;
+    outputTokens: number;
+    estimatedCostUsd: number;
+    partialCostRequests: number;
+    unpricedRequests: number;
+  };
+  categories: UsageBreakdown[];
+  daily: Array<{
+    date: string;
+    categories: Array<{
+      category: UsageCategory;
+      color: string;
+      requests: number;
+      tokens: number;
+      estimatedCostUsd: number;
+    }>;
+  }>;
 };
 
 const modeItems = [
@@ -121,6 +201,42 @@ function dataUrlToFile(dataUrl: string, filename: string) {
           type: blob.type || "image/png",
         }),
     );
+}
+
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function formatTokens(tokens: number) {
+  if (tokens < 1_000) return String(tokens);
+  if (tokens < 1_000_000) {
+    return `${(tokens / 1_000).toFixed(tokens < 10_000 ? 1 : 0)}K`;
+  }
+  return `${(tokens / 1_000_000).toFixed(2)}M`;
+}
+
+function formatUsd(value: number) {
+  if (value === 0) return "$0.00";
+  if (value < 0.01) return `$${value.toFixed(4)}`;
+  return `$${value.toFixed(2)}`;
+}
+
+function usageCategoryLabel(category: UsageCategory) {
+  return category === "chat"
+    ? "Chat"
+    : category === "voice"
+      ? "Voice"
+      : "Images";
+}
+
+function formatJournalTime(timestamp: string | null) {
+  if (!timestamp) return "No events yet";
+  return new Intl.DateTimeFormat("en-US", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(timestamp));
 }
 
 function App() {
@@ -785,7 +901,22 @@ function ImageWorkspace({
   const [source, setSource] = useState("");
   const [sourceFile, setSourceFile] = useState<File | null>(null);
   const [brushSize, setBrushSize] = useState(8);
+  const [selectionTool, setSelectionTool] =
+    useState<ImageSelectionTool>("brush");
+  const [selectionMode, setSelectionMode] = useState<"select" | "erase">(
+    "select",
+  );
+  const [editorHistory, setEditorHistory] = useState<ImageEditorHistory>({
+    canUndo: false,
+    canRedo: false,
+    hasSelection: false,
+  });
+  const [references, setReferences] = useState<ReferenceImage[]>([]);
+  const [iterations, setIterations] = useState<ImageIteration[]>([]);
+  const [activeIterationId, setActiveIterationId] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
+  const referenceInput = useRef<HTMLInputElement>(null);
+  const referenceUrls = useRef(new Set<string>());
   const editorRef = useRef<ImageEditorHandle>(null);
 
   const size =
@@ -794,6 +925,13 @@ function ImageWorkspace({
       : sizePreset;
   const sizeError = validateImageSize(size);
   const downloadExtension = resultFormat === "jpeg" ? "jpg" : resultFormat;
+
+  useEffect(
+    () => () => {
+      for (const url of referenceUrls.current) URL.revokeObjectURL(url);
+    },
+    [],
+  );
 
   function chooseFile(file?: File) {
     if (!file) return;
@@ -812,24 +950,107 @@ function ImageWorkspace({
     reader.readAsDataURL(file);
   }
 
+  function addReferenceFiles(files?: FileList | File[]) {
+    if (!files) return;
+    const imageFiles = Array.from(files).filter((file) =>
+      file.type.startsWith("image/"),
+    );
+    const available = Math.max(0, 15 - references.length);
+    const additions = imageFiles.slice(0, available).map((file) => {
+      const preview = URL.createObjectURL(file);
+      referenceUrls.current.add(preview);
+      return {
+        id: crypto.randomUUID(),
+        file,
+        preview,
+      };
+    });
+
+    if (additions.length === 0) {
+      setError(
+        available === 0
+          ? "You can add up to 15 reference images."
+          : "Choose PNG, JPEG, or WebP reference images.",
+      );
+      return;
+    }
+    setReferences((current) => [...current, ...additions]);
+    setError(
+      imageFiles.length > available
+        ? "Only the first 15 reference images were added."
+        : "",
+    );
+  }
+
+  function removeReference(id: string) {
+    setReferences((current) =>
+      current.filter((reference) => {
+        if (reference.id !== id) return true;
+        URL.revokeObjectURL(reference.preview);
+        referenceUrls.current.delete(reference.preview);
+        return false;
+      }),
+    );
+  }
+
+  function registerIteration(
+    image: string,
+    format: string,
+    kind: ImageIteration["kind"],
+  ) {
+    const iteration: ImageIteration = {
+      id: crypto.randomUUID(),
+      image,
+      prompt: prompt.trim(),
+      format,
+      kind,
+    };
+    setIterations((current) => [...current, iteration].slice(-12));
+    setActiveIterationId(iteration.id);
+  }
+
+  function appendImageOptions(form: FormData) {
+    form.append("prompt", prompt);
+    form.append("quality", quality);
+    form.append("size", size);
+    form.append("model", "gpt-image-2");
+    form.append("outputFormat", outputFormat);
+    form.append("outputCompression", String(outputCompression));
+    form.append("background", background);
+  }
+
   async function generateImage() {
     if (!prompt.trim() || loading || !requireKey()) return;
     setLoading(true);
     setError("");
     try {
-      const response = await fetch("/api/images/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          prompt,
-          quality,
-          size,
-          model: "gpt-image-2",
-          outputFormat,
-          outputCompression,
-          background,
-        }),
-      });
+      const response =
+        references.length > 0
+          ? await (() => {
+              const form = new FormData();
+              for (const reference of references) {
+                form.append("reference", reference.file);
+              }
+              appendImageOptions(form);
+              form.append("workflow", "reference");
+              return fetch("/api/images/edit", {
+                method: "POST",
+                body: form,
+              });
+            })()
+          : await fetch("/api/images/generate", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                prompt,
+                quality,
+                size,
+                model: "gpt-image-2",
+                outputFormat,
+                outputCompression,
+                background,
+              }),
+            });
       if (!response.ok) throw new Error(await readError(response));
       const data = await response.json();
       const image = `data:${data.mimeType};base64,${data.image}`;
@@ -840,7 +1061,16 @@ function ImageWorkspace({
       setSourceFile(
         await dataUrlToFile(image, `generation.${generatedExtension}`),
       );
-      setToast("Image generated. You can now edit it.");
+      registerIteration(
+        image,
+        outputFormat,
+        references.length > 0 ? "referenced" : "generated",
+      );
+      setToast(
+        references.length > 0
+          ? "Image created from your references."
+          : "Image generated. You can now edit it.",
+      );
     } catch (caught) {
       setError(
         caught instanceof Error ? caught.message : "Image generation failed.",
@@ -860,14 +1090,12 @@ function ImageWorkspace({
       const mask = await editorRef.current?.getMaskBlob();
       const form = new FormData();
       form.append("image", imageFile);
+      for (const reference of references) {
+        form.append("reference", reference.file);
+      }
       if (mask) form.append("mask", mask, "mask.png");
-      form.append("prompt", prompt);
-      form.append("quality", quality);
-      form.append("size", size);
-      form.append("model", "gpt-image-2");
-      form.append("outputFormat", outputFormat);
-      form.append("outputCompression", String(outputCompression));
-      form.append("background", background);
+      appendImageOptions(form);
+      form.append("workflow", "edit");
 
       const response = await fetch("/api/images/edit", {
         method: "POST",
@@ -878,6 +1106,7 @@ function ImageWorkspace({
       const image = `data:${data.mimeType};base64,${data.image}`;
       setResult(image);
       setResultFormat(outputFormat);
+      registerIteration(image, outputFormat, "edited");
       setToast("Edit completed.");
     } catch (caught) {
       setError(
@@ -896,7 +1125,28 @@ function ImageWorkspace({
     );
     setResult("");
     editorRef.current?.clearMask();
+    setSelectionMode("select");
+    setTab("edit");
     setToast("The result is now the new source image.");
+  }
+
+  function showIteration(iteration: ImageIteration) {
+    setResult(iteration.image);
+    setResultFormat(iteration.format);
+    setActiveIterationId(iteration.id);
+  }
+
+  async function branchFromIteration(iteration: ImageIteration) {
+    const extension = iteration.format === "jpeg" ? "jpg" : iteration.format;
+    setSource(iteration.image);
+    setSourceFile(
+      await dataUrlToFile(iteration.image, `iteration.${extension}`),
+    );
+    setResult("");
+    setActiveIterationId(iteration.id);
+    setTab("edit");
+    editorRef.current?.clearMask();
+    setToast("Iteration loaded as the new editable source.");
   }
 
   return (
@@ -935,11 +1185,14 @@ function ImageWorkspace({
           {tab === "edit" && source ? (
             <div className={`editor-layout ${result ? "with-result" : ""}`}>
               <div className="editor-pane">
-                <span className="image-caption">SOURCE + MASK</span>
+                <span className="image-caption">SOURCE + SELECTION</span>
                 <ImageEditor
                   ref={editorRef}
                   source={source}
                   brushSize={brushSize}
+                  tool={selectionTool}
+                  mode={selectionMode}
+                  onHistoryChange={setEditorHistory}
                 />
               </div>
               {result && (
@@ -980,7 +1233,9 @@ function ImageWorkspace({
               </h2>
               <p>
                 {tab === "generate"
-                  ? "The result will appear here and can be edited afterward."
+                  ? references.length > 0
+                    ? `${references.length} reference image${references.length === 1 ? "" : "s"} ready. Describe how they should be combined or transformed.`
+                    : "The result will appear here and can be edited afterward."
                   : "PNG, JPEG, or WebP. Paint the area you want to change."}
               </p>
               {tab === "edit" && <span>Choose an image</span>}
@@ -995,58 +1250,161 @@ function ImageWorkspace({
           accept="image/png,image/jpeg,image/webp"
           onChange={(event) => chooseFile(event.target.files?.[0])}
         />
+        <input
+          ref={referenceInput}
+          className="hidden-input"
+          type="file"
+          multiple
+          accept="image/png,image/jpeg,image/webp"
+          onChange={(event) => {
+            addReferenceFiles(event.target.files || undefined);
+            event.currentTarget.value = "";
+          }}
+        />
 
-        {(source || result) && (
-          <div className="image-action-bar">
-            <button
-              className="quiet-button"
-              onClick={() => fileInput.current?.click()}
-            >
-              <Upload size={15} />
-              Upload
-            </button>
-            {tab === "edit" && source && (
-              <>
-                <label className="brush-control">
-                  <Brush size={15} />
-                  <input
-                    type="range"
-                    min="2"
-                    max="18"
-                    value={brushSize}
-                    onChange={(event) => setBrushSize(Number(event.target.value))}
-                  />
-                </label>
-                <button
-                  className="quiet-button"
-                  onClick={() => editorRef.current?.clearMask()}
-                >
-                  <RotateCcw size={15} />
-                  Clear mask
-                </button>
-              </>
-            )}
-            <div className="action-spacer" />
-            {result && (
-              <>
-                <a
-                  className="quiet-button"
-                  href={result}
-                  download={`open-studio-image.${downloadExtension}`}
-                >
-                  <ArrowDownToLine size={15} />
-                  Download
-                </a>
-                {tab === "edit" && (
+        <div className="image-footer">
+          {(source || result) && (
+            <div className="image-action-bar">
+              <button
+                className="quiet-button"
+                onClick={() => fileInput.current?.click()}
+              >
+                <Upload size={15} />
+                Source
+              </button>
+              {tab === "edit" && source && (
+                <>
+                  <div className="selection-tools">
+                    <button
+                      className={selectionTool === "brush" ? "active" : ""}
+                      onClick={() => setSelectionTool("brush")}
+                      title="Brush selection"
+                    >
+                      <Brush size={14} />
+                    </button>
+                    <button
+                      className={selectionTool === "rectangle" ? "active" : ""}
+                      onClick={() => setSelectionTool("rectangle")}
+                      title="Rectangle selection"
+                    >
+                      <BoxSelect size={14} />
+                    </button>
+                    <button
+                      className={selectionMode === "erase" ? "active" : ""}
+                      onClick={() =>
+                        setSelectionMode((current) =>
+                          current === "erase" ? "select" : "erase",
+                        )
+                      }
+                      title="Erase from selection"
+                    >
+                      <Eraser size={14} />
+                    </button>
+                  </div>
+                  {selectionTool === "brush" && (
+                    <label className="brush-control">
+                      <input
+                        type="range"
+                        min="2"
+                        max="18"
+                        value={brushSize}
+                        onChange={(event) =>
+                          setBrushSize(Number(event.target.value))
+                        }
+                        aria-label="Brush size"
+                      />
+                    </label>
+                  )}
+                  <div className="selection-history-actions">
+                    <button
+                      onClick={() => editorRef.current?.undo()}
+                      disabled={!editorHistory.canUndo}
+                      title="Undo selection"
+                    >
+                      <Undo2 size={14} />
+                    </button>
+                    <button
+                      onClick={() => editorRef.current?.redo()}
+                      disabled={!editorHistory.canRedo}
+                      title="Redo selection"
+                    >
+                      <Redo2 size={14} />
+                    </button>
+                    <button
+                      onClick={() => editorRef.current?.clearMask()}
+                      disabled={!editorHistory.hasSelection}
+                      title="Clear selection"
+                    >
+                      <RotateCcw size={14} />
+                    </button>
+                  </div>
+                </>
+              )}
+              <div className="action-spacer" />
+              {result && (
+                <>
+                  <a
+                    className="quiet-button"
+                    href={result}
+                    download={`open-studio-image.${downloadExtension}`}
+                  >
+                    <ArrowDownToLine size={15} />
+                    Download
+                  </a>
                   <button className="quiet-button" onClick={useResultAsSource}>
                     <Check size={15} />
-                    Continue with this result
+                    Iterate from result
                   </button>
-                )}
-              </>
-            )}
-          </div>
-        )}
+                </>
+              )}
+            </div>
+          )}
+
+          {iterations.length > 0 && (
+            <div className="iteration-strip">
+              <div className="iteration-heading">
+                <span>ITERATIONS</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIterations([]);
+                    setActiveIterationId("");
+                  }}
+                >
+                  Clear
+                </button>
+              </div>
+              <div className="iteration-list">
+                {iterations.map((iteration, index) => (
+                  <article
+                    key={iteration.id}
+                    className={
+                      activeIterationId === iteration.id ? "active" : ""
+                    }
+                  >
+                    <button
+                      className="iteration-preview"
+                      onClick={() => showIteration(iteration)}
+                      title={iteration.prompt}
+                    >
+                      <img
+                        src={iteration.image}
+                        alt={`Iteration ${index + 1}`}
+                      />
+                      <span>{index + 1}</span>
+                    </button>
+                    <button
+                      className="iteration-branch"
+                      onClick={() => void branchFromIteration(iteration)}
+                    >
+                      Edit
+                    </button>
+                  </article>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       <aside className="image-controls">
@@ -1061,6 +1419,53 @@ function ImageWorkspace({
           </div>
         </div>
 
+        <div className="reference-section">
+          <div className="reference-heading">
+            <div>
+              <span>REFERENCE IMAGES</span>
+              <small>Style, subject, product, character, or composition</small>
+            </div>
+            <button
+              className="quiet-button"
+              type="button"
+              onClick={() => referenceInput.current?.click()}
+              disabled={references.length >= 15}
+            >
+              <Plus size={14} />
+              Add
+            </button>
+          </div>
+          {references.length === 0 ? (
+            <button
+              className="reference-empty"
+              type="button"
+              onClick={() => referenceInput.current?.click()}
+            >
+              <Images size={18} />
+              Add up to 15 images to guide generation or editing
+            </button>
+          ) : (
+            <div className="reference-grid">
+              {references.map((reference, index) => (
+                <div key={reference.id} className="reference-thumbnail">
+                  <img
+                    src={reference.preview}
+                    alt={`Reference ${index + 1}`}
+                  />
+                  <span>{index + 1}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeReference(reference.id)}
+                    aria-label={`Remove reference ${index + 1}`}
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
         <label className="field">
           <span>
             {tab === "generate"
@@ -1073,7 +1478,9 @@ function ImageWorkspace({
             rows={7}
             placeholder={
               tab === "generate"
-                ? "A minimalist editorial photograph of futuristic architecture at sunrise…"
+                ? references.length > 0
+                  ? "Create a campaign image using the product from reference 1 and the lighting from reference 2…"
+                  : "A minimalist editorial photograph of futuristic architecture at sunrise…"
                 : "Replace the sky with a golden sunset and keep everything else unchanged…"
             }
           />
@@ -1229,14 +1636,15 @@ function ImageWorkspace({
           {loading
             ? "Creating…"
             : tab === "generate"
-              ? "Generate image"
+              ? references.length > 0
+                ? "Generate from references"
+                : "Generate image"
               : "Apply edit"}
         </button>
 
         <p className="cost-note">
-          GPT Image 2 supports custom dimensions up to 3840 px. Outputs above
-          2560 × 1440 are experimental, and large high-quality images may cost
-          more.
+          References are processed at high fidelity and can increase input
+          tokens. Usage and estimated cost are saved locally in Settings.
         </p>
       </aside>
     </section>
@@ -1269,6 +1677,114 @@ function SettingsPanel({
   const [apiKey, setApiKey] = useState("");
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState("");
+  const [journalStatus, setJournalStatus] = useState<JournalStatus | null>(null);
+  const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
+  const [journalLoading, setJournalLoading] = useState(true);
+  const [journalError, setJournalError] = useState("");
+  const [usage, setUsage] = useState<UsageSummary | null>(null);
+  const [usageDays, setUsageDays] = useState(30);
+  const [usageMetric, setUsageMetric] = useState<"cost" | "tokens">("cost");
+  const [usageLoading, setUsageLoading] = useState(true);
+  const [usageError, setUsageError] = useState("");
+
+  useEffect(() => {
+    void loadJournal();
+  }, []);
+
+  useEffect(() => {
+    void loadUsage();
+  }, [usageDays]);
+
+  async function loadJournal() {
+    setJournalLoading(true);
+    setJournalError("");
+    try {
+      const [statusResponse, recentResponse] = await Promise.all([
+        fetch("/api/journal/status"),
+        fetch("/api/journal/recent?limit=20"),
+      ]);
+      if (!statusResponse.ok) throw new Error(await readError(statusResponse));
+      if (!recentResponse.ok) throw new Error(await readError(recentResponse));
+      const [nextStatus, recent] = await Promise.all([
+        statusResponse.json(),
+        recentResponse.json(),
+      ]);
+      setJournalStatus(nextStatus);
+      setJournalEntries(recent.entries || []);
+    } catch (caught) {
+      setJournalError(
+        caught instanceof Error ? caught.message : "Unable to load local history.",
+      );
+    } finally {
+      setJournalLoading(false);
+    }
+  }
+
+  async function clearJournal() {
+    if (
+      !window.confirm(
+        "Delete all local Open Studio history files? This cannot be undone.",
+      )
+    ) {
+      return;
+    }
+    setJournalLoading(true);
+    setJournalError("");
+    try {
+      const response = await fetch("/api/journal", { method: "DELETE" });
+      if (!response.ok) throw new Error(await readError(response));
+      setToast("Local history cleared.");
+      await loadJournal();
+    } catch (caught) {
+      setJournalError(
+        caught instanceof Error ? caught.message : "Unable to clear local history.",
+      );
+      setJournalLoading(false);
+    }
+  }
+
+  async function loadUsage() {
+    setUsageLoading(true);
+    setUsageError("");
+    try {
+      const response = await fetch(`/api/usage?days=${usageDays}`);
+      if (!response.ok) throw new Error(await readError(response));
+      setUsage(await response.json());
+    } catch (caught) {
+      setUsageError(
+        caught instanceof Error
+          ? caught.message
+          : "Unable to load local usage.",
+      );
+    } finally {
+      setUsageLoading(false);
+    }
+  }
+
+  async function clearUsage() {
+    if (
+      !window.confirm(
+        "Delete the local usage ledger? This does not delete your journal.",
+      )
+    ) {
+      return;
+    }
+    setUsageLoading(true);
+    setUsageError("");
+    try {
+      const response = await fetch("/api/usage", { method: "DELETE" });
+      if (!response.ok) throw new Error(await readError(response));
+      setToast("Local usage history cleared.");
+      await loadUsage();
+    } catch (caught) {
+      setUsageError(
+        caught instanceof Error
+          ? caught.message
+          : "Unable to clear local usage.",
+      );
+      setUsageLoading(false);
+    }
+  }
 
   async function saveKey(event: FormEvent) {
     event.preventDefault();
@@ -1300,6 +1816,20 @@ function SettingsPanel({
     setStatus(await response.json());
     setToast("Session API key removed.");
   }
+
+  const usageMaximum = Math.max(
+    1,
+    ...(usage?.daily.map((day) =>
+      day.categories.reduce(
+        (total, category) =>
+          total +
+          (usageMetric === "cost"
+            ? category.estimatedCostUsd
+            : category.tokens),
+        0,
+      ),
+    ) || [0]),
+  );
 
   return (
     <>
@@ -1447,6 +1977,377 @@ function SettingsPanel({
                   {voice === item && <Check size={15} />}
                 </button>
               ))}
+            </div>
+          </section>
+
+          <section className="settings-section usage-section">
+            <div className="section-title">
+              <BarChart3 size={18} />
+              <div>
+                <h3>Usage</h3>
+                <p>
+                  Local request, token, and estimated API cost tracking.
+                </p>
+              </div>
+            </div>
+
+            <div className="usage-controls">
+              <label>
+                <span>Period</span>
+                <select
+                  value={usageDays}
+                  onChange={(event) =>
+                    setUsageDays(Number(event.target.value))
+                  }
+                >
+                  <option value={7}>7 days</option>
+                  <option value={30}>30 days</option>
+                  <option value={90}>90 days</option>
+                  <option value={365}>1 year</option>
+                </select>
+              </label>
+              <div
+                className="usage-metric-toggle"
+                aria-label="Histogram metric"
+              >
+                <button
+                  type="button"
+                  className={usageMetric === "cost" ? "active" : ""}
+                  onClick={() => setUsageMetric("cost")}
+                >
+                  Cost
+                </button>
+                <button
+                  type="button"
+                  className={usageMetric === "tokens" ? "active" : ""}
+                  onClick={() => setUsageMetric("tokens")}
+                >
+                  Tokens
+                </button>
+              </div>
+            </div>
+
+            {usageLoading && !usage ? (
+              <div className="usage-empty">Loading local usage…</div>
+            ) : usage ? (
+              <>
+                <div className="usage-summary">
+                  <div>
+                    <strong>
+                      {formatUsd(usage.totals.estimatedCostUsd)}
+                    </strong>
+                    <span>estimated cost</span>
+                  </div>
+                  <div>
+                    <strong>{formatTokens(usage.totals.inputTokens)}</strong>
+                    <span>input tokens</span>
+                  </div>
+                  <div>
+                    <strong>{formatTokens(usage.totals.outputTokens)}</strong>
+                    <span>output tokens</span>
+                  </div>
+                </div>
+
+                <div className="usage-histogram">
+                  <div className="usage-chart-heading">
+                    <span>
+                      {usageMetric === "cost"
+                        ? "ESTIMATED COST BY DAY"
+                        : "TOKENS BY DAY"}
+                    </span>
+                    <small>{usage.totals.requests} requests</small>
+                  </div>
+                  <div
+                    className={`usage-chart ${
+                      usage.days > 30 ? "scrollable" : ""
+                    }`}
+                    aria-label={`${usageMetric} histogram for the last ${usage.days} days`}
+                  >
+                    {usage.daily.map((day, index) => {
+                      const labelEvery = Math.max(
+                        1,
+                        Math.ceil(usage.days / 7),
+                      );
+                      const dayValue = day.categories.reduce(
+                        (total, category) =>
+                          total +
+                          (usageMetric === "cost"
+                            ? category.estimatedCostUsd
+                            : category.tokens),
+                        0,
+                      );
+                      const tooltip = `${new Intl.DateTimeFormat("en-US", {
+                        dateStyle: "medium",
+                      }).format(new Date(`${day.date}T12:00:00`))}: ${
+                        usageMetric === "cost"
+                          ? formatUsd(dayValue)
+                          : `${formatTokens(dayValue)} tokens`
+                      }`;
+
+                      return (
+                        <div
+                          className="usage-day"
+                          key={day.date}
+                          title={tooltip}
+                        >
+                          <div className="usage-bar">
+                            {day.categories.map((category) => {
+                              const value =
+                                usageMetric === "cost"
+                                  ? category.estimatedCostUsd
+                                  : category.tokens;
+                              return (
+                                <span
+                                  key={category.category}
+                                  style={{
+                                    height: `${(value / usageMaximum) * 100}%`,
+                                    backgroundColor: category.color,
+                                  }}
+                                />
+                              );
+                            })}
+                          </div>
+                          <small>
+                            {index % labelEvery === 0 ||
+                            index === usage.daily.length - 1
+                              ? new Intl.DateTimeFormat("en-US", {
+                                  month: "short",
+                                  day: "numeric",
+                                }).format(
+                                  new Date(`${day.date}T12:00:00`),
+                                )
+                              : ""}
+                          </small>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="usage-legend">
+                    {usage.categories.map((category) => (
+                      <span key={category.category}>
+                        <i
+                          style={{ backgroundColor: category.color }}
+                        />
+                        {usageCategoryLabel(category.category)}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="usage-breakdown">
+                  {usage.categories.map((category) => (
+                    <article key={category.category}>
+                      <i style={{ backgroundColor: category.color }} />
+                      <div>
+                        <strong>
+                          {usageCategoryLabel(category.category)}
+                        </strong>
+                        <small>{category.requests} requests</small>
+                      </div>
+                      <div>
+                        <strong>
+                          {formatTokens(
+                            category.inputTokens + category.outputTokens,
+                          )}
+                        </strong>
+                        <small>tokens</small>
+                      </div>
+                      <div>
+                        <strong>
+                          {formatUsd(category.estimatedCostUsd)}
+                        </strong>
+                        <small>estimated</small>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+
+                <div className="usage-location">
+                  <span>LOCAL LEDGER</span>
+                  <code title={usage.filePath}>{usage.filePath}</code>
+                  <small>
+                    Price snapshot: {usage.pricingSnapshot}.{" "}
+                    {usage.totals.partialCostRequests > 0
+                      ? `${usage.totals.partialCostRequests} voice request cost${
+                          usage.totals.partialCostRequests === 1 ? " is" : "s are"
+                        } partial because speech synthesis usage is not returned. `
+                      : ""}
+                    {usage.totals.unpricedRequests > 0
+                      ? `${usage.totals.unpricedRequests} request${
+                          usage.totals.unpricedRequests === 1 ? " uses" : "s use"
+                        } a model without a local price estimate.`
+                      : "Estimates use the token usage returned by the API."}
+                  </small>
+                </div>
+              </>
+            ) : (
+              <div className="usage-empty">No local usage is available.</div>
+            )}
+
+            <div className="usage-actions">
+              <button
+                className="quiet-button"
+                type="button"
+                onClick={() => void loadUsage()}
+                disabled={usageLoading}
+              >
+                <RefreshCw
+                  className={usageLoading ? "spin" : ""}
+                  size={15}
+                />
+                Refresh
+              </button>
+              <a
+                className="quiet-button"
+                href="/api/usage/export"
+                download
+              >
+                <ArrowDownToLine size={15} />
+                Download ledger
+              </a>
+              <button
+                className="danger-button usage-clear"
+                type="button"
+                onClick={() => void clearUsage()}
+                disabled={usageLoading}
+              >
+                <Trash2 size={15} />
+                Clear
+              </button>
+            </div>
+            {usageError && <div className="inline-error">{usageError}</div>}
+          </section>
+
+          <section className="settings-section journal-section">
+            <div className="section-title">
+              <History size={18} />
+              <div>
+                <h3>Local journal</h3>
+                <p>
+                  Persistent JSONL history for conversations, voice, images,
+                  requests, and errors.
+                </p>
+              </div>
+            </div>
+
+            {journalStatus && (
+              <div className="journal-summary">
+                <div>
+                  <strong>{journalStatus.eventCount}</strong>
+                  <span>events</span>
+                </div>
+                <div>
+                  <strong>{journalStatus.files.length}</strong>
+                  <span>files</span>
+                </div>
+                <div>
+                  <strong>{formatBytes(journalStatus.totalBytes)}</strong>
+                  <span>stored</span>
+                </div>
+              </div>
+            )}
+
+            {journalStatus && (
+              <div className="journal-location">
+                <span>Local folder</span>
+                <code title={journalStatus.directory}>
+                  {journalStatus.directory}
+                </code>
+                <small>
+                  {journalStatus.contentLogging
+                    ? "Prompts and responses are included. API keys and binary files are never logged."
+                    : "Content logging is disabled; only metadata is stored."}
+                </small>
+              </div>
+            )}
+
+            <div className="journal-actions">
+              <button
+                className="quiet-button"
+                type="button"
+                onClick={() => void loadJournal()}
+                disabled={journalLoading}
+              >
+                <RefreshCw
+                  className={journalLoading ? "spin" : ""}
+                  size={15}
+                />
+                Refresh
+              </button>
+              <a
+                className="quiet-button"
+                href="/api/journal/export"
+                download
+              >
+                <ArrowDownToLine size={15} />
+                Download history
+              </a>
+              <button
+                className="danger-button journal-clear"
+                type="button"
+                onClick={() => void clearJournal()}
+                disabled={journalLoading}
+              >
+                <Trash2 size={15} />
+                Clear
+              </button>
+            </div>
+
+            {journalError && <div className="inline-error">{journalError}</div>}
+
+            {journalStatus && journalStatus.files.length > 0 && (
+              <div className="journal-files">
+                <span className="journal-label">LOG FILES</span>
+                {journalStatus.files.slice(0, 5).map((file) => (
+                  <a
+                    key={file.name}
+                    href={`/api/journal/files/${encodeURIComponent(file.name)}`}
+                    download
+                  >
+                    <FileText size={14} />
+                    <span>
+                      <strong>{file.name}</strong>
+                      <small>
+                        {formatBytes(file.size)} ·{" "}
+                        {formatJournalTime(file.modifiedAt)}
+                      </small>
+                    </span>
+                    <ArrowDownToLine size={13} />
+                  </a>
+                ))}
+              </div>
+            )}
+
+            <div className="journal-recent">
+              <div className="journal-recent-heading">
+                <span className="journal-label">RECENT EVENTS</span>
+                <small>
+                  {journalStatus
+                    ? `Last: ${formatJournalTime(journalStatus.lastEventAt)}`
+                    : ""}
+                </small>
+              </div>
+              {journalLoading && journalEntries.length === 0 ? (
+                <div className="journal-empty">Loading local history…</div>
+              ) : journalEntries.length === 0 ? (
+                <div className="journal-empty">No journal events yet.</div>
+              ) : (
+                journalEntries.map((entry) => (
+                  <article
+                    key={entry.id}
+                    className={`journal-event ${entry.level}`}
+                  >
+                    <span className="journal-event-dot" />
+                    <div>
+                      <strong>{entry.summary}</strong>
+                      <small>
+                        {entry.category}.{entry.action} ·{" "}
+                        {formatJournalTime(entry.timestamp)}
+                      </small>
+                    </div>
+                  </article>
+                ))
+              )}
             </div>
           </section>
         </div>

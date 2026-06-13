@@ -7,48 +7,108 @@ import {
 } from "react";
 
 type Point = { x: number; y: number };
-type Stroke = { points: Point[]; width: number };
+type SelectionMode = "select" | "erase";
+export type ImageSelectionTool = "brush" | "rectangle";
+
+type BrushOperation = {
+  kind: "brush";
+  mode: SelectionMode;
+  points: Point[];
+  width: number;
+};
+
+type RectangleOperation = {
+  kind: "rectangle";
+  mode: SelectionMode;
+  start: Point;
+  end: Point;
+};
+
+type SelectionOperation = BrushOperation | RectangleOperation;
+
+export type ImageEditorHistory = {
+  canUndo: boolean;
+  canRedo: boolean;
+  hasSelection: boolean;
+};
 
 export type ImageEditorHandle = {
   clearMask: () => void;
   getMaskBlob: () => Promise<Blob | null>;
   hasMask: () => boolean;
+  redo: () => void;
+  undo: () => void;
 };
 
 type ImageEditorProps = {
   source: string;
   brushSize: number;
+  tool: ImageSelectionTool;
+  mode: SelectionMode;
+  onHistoryChange?: (history: ImageEditorHistory) => void;
 };
 
-function drawStroke(
+function drawBrush(
   context: CanvasRenderingContext2D,
-  stroke: Stroke,
-  color: string,
+  operation: BrushOperation,
 ) {
-  if (stroke.points.length === 0) return;
-  context.save();
+  if (operation.points.length === 0) return;
   context.lineCap = "round";
   context.lineJoin = "round";
-  context.lineWidth = stroke.width;
-  context.strokeStyle = color;
+  context.lineWidth = operation.width;
   context.beginPath();
-  const [first, ...rest] = stroke.points;
+  const [first, ...rest] = operation.points;
   context.moveTo(first.x, first.y);
   for (const point of rest) context.lineTo(point.x, point.y);
   if (rest.length === 0) {
     context.lineTo(first.x + 0.01, first.y + 0.01);
   }
   context.stroke();
-  context.restore();
+}
+
+function drawRectangle(
+  context: CanvasRenderingContext2D,
+  operation: RectangleOperation,
+) {
+  const left = Math.min(operation.start.x, operation.end.x);
+  const top = Math.min(operation.start.y, operation.end.y);
+  const width = Math.abs(operation.end.x - operation.start.x);
+  const height = Math.abs(operation.end.y - operation.start.y);
+  context.fillRect(left, top, width, height);
+}
+
+function renderOperations(
+  context: CanvasRenderingContext2D,
+  operations: SelectionOperation[],
+  color: string,
+) {
+  context.clearRect(0, 0, context.canvas.width, context.canvas.height);
+  for (const operation of operations) {
+    context.save();
+    context.globalCompositeOperation =
+      operation.mode === "erase" ? "destination-out" : "source-over";
+    context.fillStyle = color;
+    context.strokeStyle = color;
+    if (operation.kind === "brush") {
+      drawBrush(context, operation);
+    } else {
+      drawRectangle(context, operation);
+    }
+    context.restore();
+  }
 }
 
 const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
-  ({ source, brushSize }, ref) => {
+  ({ source, brushSize, tool, mode, onHistoryChange }, ref) => {
     const canvasRef = useRef<HTMLCanvasElement>(null);
-    const [dimensions, setDimensions] = useState({ width: 1024, height: 1024 });
-    const [strokes, setStrokes] = useState<Stroke[]>([]);
+    const [dimensions, setDimensions] = useState({
+      width: 1024,
+      height: 1024,
+    });
+    const [operations, setOperations] = useState<SelectionOperation[]>([]);
+    const [redoStack, setRedoStack] = useState<SelectionOperation[]>([]);
     const drawingRef = useRef(false);
-    const activeStrokeRef = useRef<Stroke | null>(null);
+    const activeIndexRef = useRef<number | null>(null);
 
     useEffect(() => {
       const image = new Image();
@@ -57,7 +117,8 @@ const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
           width: image.naturalWidth || 1024,
           height: image.naturalHeight || 1024,
         });
-        setStrokes([]);
+        setOperations([]);
+        setRedoStack([]);
       };
       image.src = source;
     }, [source]);
@@ -67,11 +128,18 @@ const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
       if (!canvas) return;
       const context = canvas.getContext("2d");
       if (!context) return;
-      context.clearRect(0, 0, canvas.width, canvas.height);
-      for (const stroke of strokes) {
-        drawStroke(context, stroke, "rgba(185, 242, 39, 0.55)");
-      }
-    }, [dimensions, strokes]);
+      renderOperations(context, operations, "rgba(185, 242, 39, 0.52)");
+    }, [dimensions, operations]);
+
+    useEffect(() => {
+      onHistoryChange?.({
+        canUndo: operations.length > 0,
+        canRedo: redoStack.length > 0,
+        hasSelection: operations.some(
+          (operation) => operation.mode === "select",
+        ),
+      });
+    }, [onHistoryChange, operations, redoStack]);
 
     function getPoint(event: React.PointerEvent<HTMLCanvasElement>): Point {
       const canvas = canvasRef.current!;
@@ -82,46 +150,106 @@ const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
       };
     }
 
-    function beginStroke(event: React.PointerEvent<HTMLCanvasElement>) {
+    function beginOperation(event: React.PointerEvent<HTMLCanvasElement>) {
       event.currentTarget.setPointerCapture(event.pointerId);
       drawingRef.current = true;
-      const relativeWidth =
-        (Math.min(dimensions.width, dimensions.height) * brushSize) / 100;
-      activeStrokeRef.current = {
-        points: [getPoint(event)],
-        width: relativeWidth,
-      };
-      setStrokes((current) => [...current, activeStrokeRef.current!]);
+      const point = getPoint(event);
+      const operation: SelectionOperation =
+        tool === "rectangle"
+          ? {
+              kind: "rectangle",
+              mode,
+              start: point,
+              end: point,
+            }
+          : {
+              kind: "brush",
+              mode,
+              points: [point],
+              width:
+                (Math.min(dimensions.width, dimensions.height) * brushSize) /
+                100,
+            };
+
+      setRedoStack([]);
+      setOperations((current) => {
+        activeIndexRef.current = current.length;
+        return [...current, operation];
+      });
     }
 
-    function continueStroke(event: React.PointerEvent<HTMLCanvasElement>) {
-      if (!drawingRef.current || !activeStrokeRef.current) return;
-      activeStrokeRef.current.points.push(getPoint(event));
-      setStrokes((current) => [...current]);
+    function continueOperation(event: React.PointerEvent<HTMLCanvasElement>) {
+      if (!drawingRef.current || activeIndexRef.current === null) return;
+      const point = getPoint(event);
+      setOperations((current) =>
+        current.map((operation, index) => {
+          if (index !== activeIndexRef.current) return operation;
+          if (operation.kind === "brush") {
+            return {
+              ...operation,
+              points: [...operation.points, point],
+            };
+          }
+          return { ...operation, end: point };
+        }),
+      );
     }
 
-    function endStroke() {
+    function endOperation() {
       drawingRef.current = false;
-      activeStrokeRef.current = null;
+      activeIndexRef.current = null;
+    }
+
+    function clearMask() {
+      setOperations([]);
+      setRedoStack([]);
+    }
+
+    function undo() {
+      setOperations((current) => {
+        const operation = current.at(-1);
+        if (!operation) return current;
+        setRedoStack((redo) => [...redo, operation]);
+        return current.slice(0, -1);
+      });
+    }
+
+    function redo() {
+      setRedoStack((current) => {
+        const operation = current.at(-1);
+        if (!operation) return current;
+        setOperations((selection) => [...selection, operation]);
+        return current.slice(0, -1);
+      });
     }
 
     useImperativeHandle(ref, () => ({
-      clearMask: () => setStrokes([]),
-      hasMask: () => strokes.length > 0,
+      clearMask,
+      hasMask: () =>
+        operations.some((operation) => operation.mode === "select"),
+      undo,
+      redo,
       getMaskBlob: async () => {
-        if (strokes.length === 0) return null;
+        if (!operations.some((operation) => operation.mode === "select")) {
+          return null;
+        }
+
+        const selection = document.createElement("canvas");
+        selection.width = dimensions.width;
+        selection.height = dimensions.height;
+        const selectionContext = selection.getContext("2d");
+        if (!selectionContext) return null;
+        renderOperations(selectionContext, operations, "rgba(255, 255, 255, 1)");
+
         const mask = document.createElement("canvas");
         mask.width = dimensions.width;
         mask.height = dimensions.height;
-        const context = mask.getContext("2d");
-        if (!context) return null;
-
-        context.fillStyle = "rgba(0, 0, 0, 1)";
-        context.fillRect(0, 0, mask.width, mask.height);
-        context.globalCompositeOperation = "destination-out";
-        for (const stroke of strokes) {
-          drawStroke(context, stroke, "rgba(0, 0, 0, 1)");
-        }
+        const maskContext = mask.getContext("2d");
+        if (!maskContext) return null;
+        maskContext.fillStyle = "rgba(0, 0, 0, 1)";
+        maskContext.fillRect(0, 0, mask.width, mask.height);
+        maskContext.globalCompositeOperation = "destination-out";
+        maskContext.drawImage(selection, 0, 0);
 
         return new Promise<Blob | null>((resolve) =>
           mask.toBlob(resolve, "image/png"),
@@ -139,13 +267,21 @@ const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
           ref={canvasRef}
           width={dimensions.width}
           height={dimensions.height}
-          onPointerDown={beginStroke}
-          onPointerMove={continueStroke}
-          onPointerUp={endStroke}
-          onPointerCancel={endStroke}
-          aria-label="Paint the area to edit"
+          data-tool={tool}
+          data-mode={mode}
+          onPointerDown={beginOperation}
+          onPointerMove={continueOperation}
+          onPointerUp={endOperation}
+          onPointerCancel={endOperation}
+          aria-label={`${mode === "erase" ? "Erase" : "Select"} the area to edit with the ${tool} tool`}
         />
-        <div className="editor-hint">Paint only the area you want to edit</div>
+        <div className="editor-hint">
+          {mode === "erase"
+            ? "Remove areas from the current selection"
+            : tool === "rectangle"
+              ? "Drag a rectangle over the area to edit"
+              : "Paint only the area you want to edit"}
+        </div>
       </div>
     );
   },
