@@ -11,7 +11,9 @@ during rendering.
 ### Chat
 
 - streaming responses with a stop button and a visible marker for interrupted answers
-- multi-turn conversations with preserved context;
+- multi-turn conversations with preserved context
+- switching tools retains the chat and unsent draft in the current tab and stops any active chat stream
+- starting a new conversation, reloading the page or replacing or removing an active session key clears that chat from the interface. Server logs follow the separate journal settings below
 - GitHub Flavored Markdown with remote images shown as links to avoid automatic third-party downloads
 - customizable model and instructions.
 
@@ -220,6 +222,12 @@ npm test         # offline regression tests with temporary data and mocked API c
 npm start        # local production server
 npm audit        # dependency audit
 ```
+
+To check the mobile and desktop chat in Chromium, run `npm run build`,
+`npx playwright install chromium` and `npm run test:browser`. If Chromium
+is already available, set `CHROMIUM_PATH` to its executable instead of
+installing a browser. The tests serve the compiled files in memory, intercept
+requests and use a fake session. They need no running server or API key.
 
 After running `npm run build` and `npm start`, the application is available at
 [http://127.0.0.1:8787](http://127.0.0.1:8787).

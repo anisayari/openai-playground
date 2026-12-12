@@ -258,6 +258,7 @@ function readPreference(name: string) {
 
 function App() {
   const [mode, setMode] = useState<Mode>("chat");
+  const [chatSession, setChatSession] = useState(0);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [status, setStatus] = useState<ApiStatus>({
@@ -352,6 +353,7 @@ function App() {
               <button
                 key={item.id}
                 className={`nav-item ${mode === item.id ? "active" : ""}`}
+                aria-current={mode === item.id ? "page" : undefined}
                 onClick={() => setMode(item.id)}
               >
                 <Icon size={18} strokeWidth={1.8} />
@@ -429,34 +431,38 @@ function App() {
           </div>
         </header>
 
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={mode}
-            className="workspace"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.18 }}
-          >
-            {mode === "chat" && (
-              <ChatWorkspace
-                model={model}
-                instructions={instructions}
-                requireKey={requireKey}
-              />
-            )}
-            {mode === "voice" && (
-              <VoiceWorkspace
-                model={model}
-                voice={voice}
-                requireKey={requireKey}
-              />
-            )}
-            {mode === "image" && (
-              <ImageWorkspace requireKey={requireKey} setToast={setToast} />
-            )}
-          </motion.div>
-        </AnimatePresence>
+        {/* Keep chat in this tab only. Voice and image resources still unmount on exit. */}
+        <div className="workspace" hidden={mode !== "chat"}>
+          <ChatWorkspace
+            key={chatSession}
+            active={mode === "chat"}
+            model={model}
+            instructions={instructions}
+            requireKey={requireKey}
+          />
+        </div>
+        {mode !== "chat" && (
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={mode}
+              className="workspace"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.18 }}
+            >
+              {mode === "voice" ? (
+                <VoiceWorkspace
+                  model={model}
+                  voice={voice}
+                  requireKey={requireKey}
+                />
+              ) : (
+                <ImageWorkspace requireKey={requireKey} setToast={setToast} />
+              )}
+            </motion.div>
+          </AnimatePresence>
+        )}
       </main>
 
       <nav className="mobile-nav">
@@ -466,6 +472,7 @@ function App() {
             <button
               key={item.id}
               className={mode === item.id ? "active" : ""}
+              aria-current={mode === item.id ? "page" : undefined}
               onClick={() => setMode(item.id)}
             >
               <Icon size={19} />
@@ -483,7 +490,11 @@ function App() {
         {settingsOpen && (
           <SettingsPanel
             status={status}
-            setStatus={setStatus}
+            setStatus={(next) => {
+              // A new key must not reuse a previous account's response id.
+              if (status.configured) setChatSession((value) => value + 1);
+              setStatus(next);
+            }}
             close={() => setSettingsOpen(false)}
             model={model}
             setModel={setModel}
@@ -500,6 +511,7 @@ function App() {
         {toast && (
           <motion.div
             className="toast"
+            role="status"
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 8 }}
@@ -513,10 +525,12 @@ function App() {
 }
 
 function ChatWorkspace({
+  active,
   model,
   instructions,
   requireKey,
 }: {
+  active: boolean;
   model: string;
   instructions: string;
   requireKey: () => boolean;
@@ -533,12 +547,17 @@ function ChatWorkspace({
   useEffect(() => () => request.current?.abort(), []);
 
   useEffect(() => {
-    messagesEnd.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+    if (!active) {
+      request.current?.abort();
+      return;
+    }
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    messagesEnd.current?.scrollIntoView({ behavior: reduceMotion ? "instant" : "smooth" });
+  }, [active, messages]);
 
   async function sendMessage(value = input) {
     const content = value.trim();
-    if (!content || request.current || !requireKey()) return;
+    if (!active || !content || request.current || !requireKey()) return;
     const controller = new AbortController();
     request.current = controller;
 
@@ -581,7 +600,8 @@ function ChatWorkspace({
           ),
         );
       });
-      if (!controller.signal.aborted) setPreviousResponseId(id);
+      controller.signal.throwIfAborted();
+      setPreviousResponseId(id);
     } catch (caught) {
       const message = controller.signal.aborted
         ? "Response stopped."
@@ -595,12 +615,16 @@ function ChatWorkspace({
     } finally {
       request.current = null;
       setLoading(false);
-      inputRef.current?.focus();
+      // Finishing a request must not steal focus from Settings or another tool.
+      const input = inputRef.current;
+      if (input?.closest(".composer")?.contains(document.activeElement)) input.focus();
     }
   }
 
   function resetChat() {
     setMessages([]);
+    setInput("");
+    inputRef.current?.focus();
     setPreviousResponseId("");
     setError("");
   }
@@ -1749,10 +1773,22 @@ function SettingsPanel({
   useEffect(() => {
     const opener = document.activeElement;
     panel.current?.querySelector("button")?.focus();
+    const background = document.querySelectorAll<HTMLElement>(".sidebar, .main-area, .mobile-nav");
+    background.forEach((element) => { element.inert = true; });
     return () => {
+      background.forEach((element) => { element.inert = false; });
       if (opener instanceof HTMLElement) opener.focus();
     };
   }, []);
+
+  useEffect(() => {
+    // A control may be disabled or removed while an async action is running.
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.defaultPrevented) close();
+    }
+    document.addEventListener("keydown", handleEscape);
+    return () => document.removeEventListener("keydown", handleEscape);
+  }, [close]);
 
   useEffect(() => {
     void loadJournal();
@@ -1892,6 +1928,7 @@ function SettingsPanel({
       if (!response.ok) throw new Error(await readError(response));
       setStatus(await response.json());
       setApiKey("");
+      panel.current?.querySelector("input")?.focus();
       setToast("Session API key removed.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unable to remove the session key.");
@@ -1932,7 +1969,6 @@ function SettingsPanel({
         aria-modal="true"
         ref={panel}
         onKeyDown={(event) => {
-          if (event.key === "Escape") close();
           if (event.key !== "Tab") return;
           const controls = event.currentTarget.querySelectorAll<HTMLElement>(
             'a[href], button:enabled, input:enabled, textarea:enabled, select:enabled',
