@@ -1,5 +1,4 @@
 import "dotenv/config";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,16 +10,28 @@ import express, {
 } from "express";
 import multer from "multer";
 import OpenAI, { toFile } from "openai";
+import { isLocalRequest, SessionKeys, sessionLifetime } from "./local-access";
+import { redactString } from "./local-data";
 import { journal } from "./local-journal";
 import { localUsage } from "./local-usage";
 
-const app = express();
+export const app = express();
 const port = Number(process.env.PORT || 8787);
 const sessionCookie = "open_studio_session";
-const sessionKeys = new Map<string, string>();
+const sessionKeys = new SessionKeys();
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 25 * 1024 * 1024 },
+  limits: { fileSize: 25 * 1024 * 1024, fields: 24, fieldSize: 256 * 1024, parts: 42 },
+});
+
+app.disable("x-powered-by");
+app.use("/api", (req, res, next) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  if (!isLocalRequest(req.get("host"), req.get("origin"), req.get("sec-fetch-site"))) {
+    return res.status(403).json({ error: "Use Open Studio from its local origin." });
+  }
+  next();
 });
 
 app.use(express.json({ limit: "4mb" }));
@@ -33,11 +44,11 @@ app.use("/api", (req, res, next) => {
       level: res.statusCode >= 500 ? "error" : res.statusCode >= 400 ? "warn" : "info",
       category: "api",
       action: "request",
-      summary: `${req.method} ${req.originalUrl} · ${res.statusCode}`,
-      sessionId: req.cookies?.[sessionCookie],
+      summary: `${req.method} ${req.originalUrl.split("?")[0]} · ${res.statusCode}`,
+      sessionId: getSessionId(req),
       data: {
         method: req.method,
-        path: req.originalUrl,
+        path: req.originalUrl.split("?")[0],
         status: res.statusCode,
         durationMs: Date.now() - startedAt,
       },
@@ -50,27 +61,13 @@ function contentData(data: Record<string, unknown>) {
   return journal.contentLogging ? data : {};
 }
 
-function getSessionId(req: Request, res: Response) {
-  const existing = req.cookies?.[sessionCookie] as string | undefined;
-  if (existing) return existing;
-
-  const sessionId = crypto.randomUUID();
-  res.cookie(sessionCookie, sessionId, {
-    httpOnly: true,
-    sameSite: "strict",
-    secure: false,
-    maxAge: 1000 * 60 * 60 * 12,
-  });
-  return sessionId;
+function getSessionId(req: Request) {
+  const id = req.cookies?.[sessionCookie];
+  return typeof id === "string" ? id : undefined;
 }
 
-function getApiKey(req: Request, res: Response) {
-  const sessionId = getSessionId(req, res);
-  return sessionKeys.get(sessionId) || process.env.OPENAI_API_KEY;
-}
-
-function getClient(req: Request, res: Response) {
-  const apiKey = getApiKey(req, res);
+function getClient(req: Request) {
+  const apiKey = sessionKeys.get(getSessionId(req)) || process.env.OPENAI_API_KEY;
   if (!apiKey) {
     const error = new Error(
       "Add a valid OpenAI API key in Settings.",
@@ -82,10 +79,17 @@ function getClient(req: Request, res: Response) {
 }
 
 function cleanApiError(error: unknown) {
+  if (error instanceof multer.MulterError) {
+    return {
+      status: error.code === "LIMIT_FILE_SIZE" ? 413 : 400,
+      message: error.code === "LIMIT_FILE_SIZE" ? "Each file must be at most 25 MB." : "Invalid upload.",
+      code: error.code,
+    };
+  }
   if (error instanceof OpenAI.APIError) {
     return {
       status: error.status || 500,
-      message: error.message,
+      message: error.status === 401 ? "The API key was rejected." : redactString(error.message),
       code: error.code,
       requestId: error.requestID,
     };
@@ -93,7 +97,13 @@ function cleanApiError(error: unknown) {
 
   if (error instanceof Error) {
     const status = "status" in error ? Number(error.status) : 500;
-    return { status, message: error.message };
+    if ("type" in error && error.type === "entity.parse.failed") {
+      return { status: 400, message: "Invalid JSON request body." };
+    }
+    if (!Number.isInteger(status) || status < 400 || status >= 500) {
+      return { status: 500, message: "The local server could not complete this request." };
+    }
+    return { status, message: redactString(error.message) };
   }
 
   return { status: 500, message: "An unknown error occurred." };
@@ -246,12 +256,10 @@ app.delete("/api/usage", (_req, res) => {
 });
 
 app.get("/api/settings/status", (req, res) => {
-  const sessionId = getSessionId(req, res);
+  const sessionKey = sessionKeys.get(getSessionId(req));
   res.json({
-    configured: Boolean(
-      sessionKeys.get(sessionId) || process.env.OPENAI_API_KEY,
-    ),
-    source: sessionKeys.has(sessionId)
+    configured: Boolean(sessionKey || process.env.OPENAI_API_KEY),
+    source: sessionKey
       ? "session"
       : process.env.OPENAI_API_KEY
         ? "environment"
@@ -261,8 +269,8 @@ app.get("/api/settings/status", (req, res) => {
 
 app.post("/api/settings/key", async (req, res, next) => {
   try {
-    const apiKey = String(req.body?.apiKey || "").trim();
-    if (!apiKey.startsWith("sk-")) {
+    const apiKey = typeof req.body?.apiKey === "string" ? req.body.apiKey.trim() : "";
+    if (!/^sk-[-a-zA-Z0-9_]{1,512}$/.test(apiKey)) {
       return res.status(400).json({
         error: "The key must start with sk-.",
       });
@@ -270,8 +278,12 @@ app.post("/api/settings/key", async (req, res, next) => {
 
     const client = new OpenAI({ apiKey });
     const models = await client.models.list();
-    const sessionId = getSessionId(req, res);
-    sessionKeys.set(sessionId, apiKey);
+    const sessionId = sessionKeys.activate(apiKey, getSessionId(req));
+    res.cookie(sessionCookie, sessionId, {
+      httpOnly: true,
+      sameSite: "strict",
+      maxAge: sessionLifetime,
+    });
     journal.write({
       level: "info",
       category: "settings",
@@ -292,8 +304,9 @@ app.post("/api/settings/key", async (req, res, next) => {
 });
 
 app.delete("/api/settings/key", (req, res) => {
-  const sessionId = getSessionId(req, res);
-  sessionKeys.delete(sessionId);
+  const sessionId = getSessionId(req);
+  sessionKeys.remove(sessionId);
+  res.clearCookie(sessionCookie, { httpOnly: true, sameSite: "strict" });
   journal.write({
     level: "info",
     category: "settings",
@@ -304,6 +317,7 @@ app.delete("/api/settings/key", (req, res) => {
   res.json({
     ok: true,
     configured: Boolean(process.env.OPENAI_API_KEY),
+    source: process.env.OPENAI_API_KEY ? "environment" : "none",
   });
 });
 
@@ -314,7 +328,7 @@ app.post("/api/chat", async (req, res, next) => {
   let assistantText = "";
   let sessionId: string | undefined;
   try {
-    const client = getClient(req, res);
+    const client = getClient(req);
     const {
       message,
       model = "gpt-5.5",
@@ -324,7 +338,7 @@ app.post("/api/chat", async (req, res, next) => {
 
     prompt = String(message || "").trim();
     modelName = String(model);
-    sessionId = getSessionId(req, res);
+    sessionId = getSessionId(req);
 
     if (!prompt) {
       return res.status(400).json({ error: "The message is empty." });
@@ -332,10 +346,14 @@ app.post("/api/chat", async (req, res, next) => {
 
     res.status(200);
     res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
-    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Cache-Control", "no-store, no-transform");
     res.setHeader("Connection", "keep-alive");
     res.flushHeaders();
 
+    const controller = new AbortController();
+    res.once("close", () => {
+      if (!res.writableEnded) controller.abort();
+    });
     const stream = await client.responses.create({
       model,
       input: prompt,
@@ -345,15 +363,16 @@ app.post("/api/chat", async (req, res, next) => {
       previous_response_id: previousResponseId || undefined,
       stream: true,
       store: true,
-    });
+    }, { signal: controller.signal });
 
     for await (const event of stream) {
-      if (event.type === "response.output_text.delta") {
+      if (event.type === "response.output_text.delta" || event.type === "response.refusal.delta") {
         assistantText += event.delta;
         res.write(`${JSON.stringify({ type: "delta", text: event.delta })}\n`);
       }
 
-      if (event.type === "response.completed") {
+      if (event.type === "response.completed" ||
+          (event.type === "response.incomplete" && event.response.usage)) {
         localUsage.recordText({
           category: "chat",
           operation: "response",
@@ -361,6 +380,17 @@ app.post("/api/chat", async (req, res, next) => {
           usage: event.response.usage,
           details: { responseId: event.response.id },
         });
+      }
+
+      if (event.type === "response.completed") {
+        if (!assistantText && event.response.output_text) {
+          assistantText = event.response.output_text;
+          res.write(`${JSON.stringify({ type: "delta", text: assistantText })}\n`);
+        }
+        if (!assistantText) {
+          res.end(`${JSON.stringify({ type: "error", error: "The model returned no text." })}\n`);
+          return;
+        }
         journal.write({
           level: "info",
           category: "chat",
@@ -385,14 +415,18 @@ app.post("/api/chat", async (req, res, next) => {
             usage: event.response.usage,
           })}\n`,
         );
+        break;
       }
 
-      if (event.type === "error") {
+      if (event.type === "error" || event.type === "response.failed" || event.type === "response.incomplete") {
+        const message = event.type === "error" ? event.message
+          : event.type === "response.incomplete" ? "The model returned an incomplete response."
+          : event.response.error?.message;
         journal.write({
           level: "error",
           category: "chat",
           action: "stream_error",
-          summary: event.message || "Chat streaming error",
+          summary: "Chat streaming error",
           sessionId,
           data: {
             model: modelName,
@@ -403,20 +437,23 @@ app.post("/api/chat", async (req, res, next) => {
         res.write(
           `${JSON.stringify({
             type: "error",
-            error: event.message || "Streaming error.",
+            error: redactString(message || "Streaming error."),
           })}\n`,
         );
+        break;
       }
     }
 
     res.end();
   } catch (error) {
+    if (res.destroyed) return;
     if (res.headersSent) {
       const apiError = cleanApiError(error);
-      journal.error(error, {
+      journal.write({
+        level: "error",
         category: "chat",
         action: "failed",
-        summary: apiError.message,
+        summary: `Chat request failed · ${apiError.status}`,
         sessionId,
         data: {
           model: modelName,
@@ -440,12 +477,12 @@ app.post("/api/voice", upload.single("audio"), async (req, res, next) => {
       return res.status(400).json({ error: "No recording received." });
     }
 
-    const client = getClient(req, res);
+    const client = getClient(req);
     const model = String(req.body.model || "gpt-5.5");
     const voice = String(req.body.voice || "marin");
     const previousResponseId = String(req.body.previousResponseId || "");
     const filename = req.file.originalname || "recording.webm";
-    const sessionId = getSessionId(req, res);
+    const sessionId = getSessionId(req);
 
     const transcription = await client.audio.transcriptions.create({
       model: "gpt-4o-transcribe",
@@ -535,7 +572,7 @@ app.post("/api/voice", upload.single("audio"), async (req, res, next) => {
 app.post("/api/images/generate", async (req, res, next) => {
   const startedAt = Date.now();
   try {
-    const client = getClient(req, res);
+    const client = getClient(req);
     const {
       prompt,
       model = "gpt-image-2",
@@ -553,7 +590,7 @@ app.post("/api/images/generate", async (req, res, next) => {
     const normalizedFormat = normalizeImageFormat(outputFormat);
     const normalizedQuality = normalizeImageQuality(quality);
     const normalizedSize = normalizeImageSize(size);
-    const sessionId = getSessionId(req, res);
+    const sessionId = getSessionId(req);
     const request: OpenAI.Images.ImageGenerateParamsNonStreaming = {
       model,
       prompt: String(prompt),
@@ -646,11 +683,11 @@ app.post(
         return res.status(400).json({ error: "Describe the edit." });
       }
 
-      const client = getClient(req, res);
+      const client = getClient(req);
       const outputFormat = normalizeImageFormat(req.body.outputFormat);
       const quality = normalizeImageQuality(req.body.quality);
       const size = normalizeImageSize(req.body.size);
-      const sessionId = getSessionId(req, res);
+      const sessionId = getSessionId(req);
       const model = String(req.body.model || "gpt-image-2");
       const workflow =
         String(req.body.workflow) === "reference" ? "reference" : "edit";
@@ -720,13 +757,13 @@ app.post(
               : normalizeCompression(req.body.outputCompression),
           sourceImage: imageFile
             ? {
-                name: imageFile.originalname,
+                ...contentData({ name: imageFile.originalname }),
                 mimeType: imageFile.mimetype,
                 bytes: imageFile.size,
               }
             : null,
           referenceImages: referenceFiles.map((file) => ({
-            name: file.originalname,
+            ...contentData({ name: file.originalname }),
             mimeType: file.mimetype,
             bytes: file.size,
           })),
@@ -760,20 +797,21 @@ if (fs.existsSync(distPath)) {
 app.use(
   (error: unknown, req: Request, res: Response, _next: NextFunction) => {
     const apiError = cleanApiError(error);
-    console.error("[api]", apiError);
-    journal.error(error, {
+    journal.write({
+      level: "error",
       category: "api",
       action: "error",
-      summary: apiError.message,
-      sessionId: req.cookies?.[sessionCookie],
+      summary: `API request failed · ${apiError.status}`,
+      sessionId: getSessionId(req),
       data: {
         method: req.method,
-        path: req.originalUrl,
+        path: req.originalUrl.split("?")[0],
         status: apiError.status,
         code: apiError.code,
         requestId: apiError.requestId,
       },
     });
+    if (res.headersSent) return res.destroy();
     res.status(apiError.status).json({
       error: apiError.message,
       code: apiError.code,
@@ -782,19 +820,21 @@ app.use(
   },
 );
 
-app.listen(port, "127.0.0.1", () => {
-  journal.write({
-    level: "info",
-    category: "server",
-    action: "started",
-    summary: `Open Studio API started on port ${port}`,
-    data: {
-      port,
-      logDirectory: journal.directory,
-      contentLogging: journal.contentLogging,
-      maxFileBytes: journal.maxFileBytes,
-      usageDirectory: localUsage.directory,
-    },
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  app.listen(port, "127.0.0.1", () => {
+    journal.write({
+      level: "info",
+      category: "server",
+      action: "started",
+      summary: `Open Studio API started on port ${port}`,
+      data: {
+        port,
+        logDirectory: journal.directory,
+        contentLogging: journal.contentLogging,
+        maxFileBytes: journal.maxFileBytes,
+        usageDirectory: localUsage.directory,
+      },
+    });
+    console.log(`Open Studio API: http://127.0.0.1:${port}`);
   });
-  console.log(`Open Studio API: http://127.0.0.1:${port}`);
-});
+}

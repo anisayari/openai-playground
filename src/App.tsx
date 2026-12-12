@@ -36,21 +36,28 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  lazy,
+  memo,
+  Suspense,
   useEffect,
   useRef,
   useState,
   type FormEvent,
 } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { readChatStream } from "./chat-stream";
+import { recordMicrophone, recordingFilename, type Recording } from "./microphone";
 import ImageEditor, {
   type ImageEditorHandle,
   type ImageEditorHistory,
   type ImageSelectionTool,
 } from "./ImageEditor";
 
+const AssistantMarkdown = lazy(() => import("./AssistantMarkdown").catch(() => ({
+  default: memo(({ text }: { text: string }) => <p>{text}</p>),
+})));
+
 type Mode = "chat" | "voice" | "image";
-type Message = { id: string; role: "user" | "assistant"; content: string };
+type Message = { id: string; role: "user" | "assistant"; content: string; interrupted?: boolean };
 type VoiceTurn = { id: string; transcript: string; answer: string; audio: string };
 type ApiStatus = {
   configured: boolean;
@@ -102,6 +109,8 @@ type UsageSummary = {
   directory: string;
   filePath: string;
   days: number;
+  failedWrites: number;
+  invalidLines: number;
   pricingSnapshot: string;
   totals: {
     requests: number;
@@ -239,6 +248,14 @@ function formatJournalTime(timestamp: string | null) {
   }).format(new Date(timestamp));
 }
 
+function readPreference(name: string) {
+  try {
+    return localStorage.getItem(name);
+  } catch {
+    return null;
+  }
+}
+
 function App() {
   const [mode, setMode] = useState<Mode>("chat");
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -250,28 +267,48 @@ function App() {
   const [toast, setToast] = useState("");
 
   const [model, setModel] = useState(
-    () => localStorage.getItem("open-studio-model") || "gpt-5.5",
+    () => readPreference("open-studio-model") || "gpt-5.5",
   );
   const [instructions, setInstructions] = useState(
     () =>
-      localStorage.getItem("open-studio-instructions") ||
+      readPreference("open-studio-instructions") ||
       "You are a helpful, accurate, and natural assistant. Reply in the user's language.",
   );
   const [voice, setVoice] = useState(
-    () => localStorage.getItem("open-studio-voice") || "marin",
+    () => readPreference("open-studio-voice") || "marin",
   );
 
   useEffect(() => {
-    fetch("/api/settings/status")
-      .then((response) => response.json())
-      .then(setStatus)
-      .catch(() => undefined);
-  }, []);
+    if (settingsOpen) return;
+    let active: AbortController | undefined;
+    function refreshStatus() {
+      active?.abort();
+      const controller = new AbortController();
+      active = controller;
+      fetch("/api/settings/status", { signal: controller.signal })
+        .then(async (response) => {
+          if (!response.ok) return;
+          const next = await response.json();
+          if (!controller.signal.aborted) setStatus(next);
+        })
+        .catch(() => undefined);
+    }
+    refreshStatus();
+    window.addEventListener("focus", refreshStatus);
+    return () => {
+      active?.abort();
+      window.removeEventListener("focus", refreshStatus);
+    };
+  }, [settingsOpen]);
 
   useEffect(() => {
-    localStorage.setItem("open-studio-model", model);
-    localStorage.setItem("open-studio-instructions", instructions);
-    localStorage.setItem("open-studio-voice", voice);
+    try {
+      localStorage.setItem("open-studio-model", model);
+      localStorage.setItem("open-studio-instructions", instructions);
+      localStorage.setItem("open-studio-voice", voice);
+    } catch {
+      setToast("Browser storage unavailable. Preferences apply only to this page.");
+    }
   }, [model, instructions, voice]);
 
   useEffect(() => {
@@ -491,6 +528,9 @@ function ChatWorkspace({
   const [previousResponseId, setPreviousResponseId] = useState("");
   const messagesEnd = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const request = useRef<AbortController | null>(null);
+
+  useEffect(() => () => request.current?.abort(), []);
 
   useEffect(() => {
     messagesEnd.current?.scrollIntoView({ behavior: "smooth" });
@@ -498,7 +538,9 @@ function ChatWorkspace({
 
   async function sendMessage(value = input) {
     const content = value.trim();
-    if (!content || loading || !requireKey()) return;
+    if (!content || request.current || !requireKey()) return;
+    const controller = new AbortController();
+    request.current = controller;
 
     const userMessage: Message = {
       id: crypto.randomUUID(),
@@ -517,6 +559,7 @@ function ChatWorkspace({
 
     try {
       const response = await fetch("/api/chat", {
+        signal: controller.signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -529,41 +572,28 @@ function ChatWorkspace({
       if (!response.ok) throw new Error(await readError(response));
       if (!response.body) throw new Error("The response stream is unavailable.");
 
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-
-      while (true) {
-        const { done, value: chunk } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(chunk, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() || "";
-
-        for (const line of lines) {
-          if (!line.trim()) continue;
-          const event = JSON.parse(line);
-          if (event.type === "delta") {
-            setMessages((current) =>
-              current.map((message) =>
-                message.id === assistantId
-                  ? { ...message, content: message.content + event.text }
-                  : message,
-              ),
-            );
-          }
-          if (event.type === "done") setPreviousResponseId(event.responseId);
-          if (event.type === "error") throw new Error(event.error);
-        }
-      }
+      const id = await readChatStream(response.body, (text) => {
+        setMessages((current) =>
+          current.map((message) =>
+            message.id === assistantId
+              ? { ...message, content: message.content + text }
+              : message,
+          ),
+        );
+      });
+      if (!controller.signal.aborted) setPreviousResponseId(id);
     } catch (caught) {
-      const message =
-        caught instanceof Error ? caught.message : "Chat failed.";
+      const message = controller.signal.aborted
+        ? "Response stopped."
+        : caught instanceof Error ? caught.message : "Chat failed.";
       setError(message);
       setMessages((current) =>
-        current.filter((item) => item.id !== assistantId),
+        current
+          .filter((item) => item.id !== assistantId || item.content)
+          .map((item) => item.id === assistantId ? { ...item, interrupted: true } : item),
       );
     } finally {
+      request.current = null;
       setLoading(false);
       inputRef.current?.focus();
     }
@@ -605,7 +635,7 @@ function ChatWorkspace({
         ) : (
           <div className="message-list">
             <div className="conversation-actions">
-              <button className="quiet-button" onClick={resetChat}>
+              <button className="quiet-button" onClick={resetChat} disabled={loading}>
                 <Plus size={15} />
                 New conversation
               </button>
@@ -617,13 +647,14 @@ function ChatWorkspace({
               >
                 <div className="message-author">
                   {message.role === "user" ? "You" : "Open Studio"}
+                  {message.interrupted && " · Incomplete"}
                 </div>
                 <div className="message-content">
                   {message.role === "assistant" ? (
                     message.content ? (
-                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                        {message.content}
-                      </ReactMarkdown>
+                      <Suspense fallback={<p>{message.content}</p>}>
+                        <AssistantMarkdown text={message.content} />
+                      </Suspense>
                     ) : (
                       <span className="typing">
                         <i />
@@ -643,18 +674,19 @@ function ChatWorkspace({
       </div>
 
       <div className="composer-wrap">
-        {error && <div className="inline-error">{error}</div>}
+        {error && <div role="alert" className="inline-error">{error}</div>}
         <div className="composer">
           <textarea
             ref={inputRef}
             value={input}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 sendMessage();
               }
             }}
+            aria-label="Message"
             placeholder="Send a message…"
             rows={1}
           />
@@ -662,12 +694,12 @@ function ChatWorkspace({
             <span>Enter to send · Shift + Enter for a new line</span>
             <button
               className="send-button"
-              onClick={() => sendMessage()}
-              disabled={!input.trim() || loading}
-              aria-label="Send"
+              onClick={() => loading ? request.current?.abort() : sendMessage()}
+              disabled={!loading && !input.trim()}
+              aria-label={loading ? "Stop response" : "Send"}
             >
               {loading ? (
-                <LoaderCircle className="spin" size={18} />
+                <CircleStop size={18} />
               ) : (
                 <Send size={17} />
               )}
@@ -693,58 +725,72 @@ function VoiceWorkspace({
   const [turns, setTurns] = useState<VoiceTurn[]>([]);
   const [error, setError] = useState("");
   const [previousResponseId, setPreviousResponseId] = useState("");
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const streamRef = useRef<MediaStream | null>(null);
+  const [starting, setStarting] = useState(false);
+  const recorder = useRef<Recording | undefined>(undefined);
+  const request = useRef<AbortController | null>(null);
+  const audio = useRef<HTMLAudioElement | null>(null);
+
+  function cancelRecording() {
+    request.current?.abort();
+    request.current = null;
+    recorder.current = undefined;
+    setStarting(false);
+    setRecording(false);
+    setProcessing(false);
+  }
 
   async function startRecording() {
-    if (processing || !requireKey()) return;
+    if (request.current || !requireKey()) return;
+    audio.current?.pause();
+    const controller = new AbortController();
+    request.current = controller;
+    setStarting(true);
+    setError("");
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
-      const preferred = "audio/webm;codecs=opus";
-      const mimeType = MediaRecorder.isTypeSupported(preferred)
-        ? preferred
-        : "audio/webm";
-      const recorder = new MediaRecorder(stream, { mimeType });
-      chunksRef.current = [];
-      recorder.ondataavailable = (event) => {
-        if (event.data.size) chunksRef.current.push(event.data);
-      };
-      recorder.onstop = () => {
-        const blob = new Blob(chunksRef.current, { type: mimeType });
-        stream.getTracks().forEach((track) => track.stop());
-        sendVoice(blob);
-      };
-      recorder.start();
-      recorderRef.current = recorder;
+      const session = await recordMicrophone(
+        controller.signal,
+        (blob) => void sendVoice(blob, controller.signal),
+        (message) => {
+          cancelRecording();
+          setError(message);
+        },
+      );
+      if (controller.signal.aborted) return;
+      recorder.current = session;
+      setStarting(false);
       setRecording(true);
-      setError("");
     } catch {
+      if (controller.signal.aborted) return;
+      cancelRecording();
       setError("The microphone is unavailable. Allow access in your browser.");
     }
   }
 
   function stopRecording() {
-    if (recorderRef.current?.state === "recording") {
-      recorderRef.current.stop();
-    }
+    recorder.current?.finish();
     setRecording(false);
+    setProcessing(true);
   }
 
-  async function sendVoice(blob: Blob) {
-    setProcessing(true);
+  function playReply(url: string) {
+    audio.current?.pause();
+    audio.current = new Audio(url);
+    void audio.current.play().catch(() => undefined);
+  }
+
+  async function sendVoice(blob: Blob, signal: AbortSignal) {
     try {
       const form = new FormData();
-      form.append("audio", blob, "recording.webm");
+      form.append("audio", blob, recordingFilename(blob.type));
       form.append("model", model);
       form.append("voice", voice);
       if (previousResponseId) {
         form.append("previousResponseId", previousResponseId);
       }
-      const response = await fetch("/api/voice", { method: "POST", body: form });
+      const response = await fetch("/api/voice", { method: "POST", body: form, signal });
       if (!response.ok) throw new Error(await readError(response));
       const result = await response.json();
+      if (signal.aborted) return;
       const audioUrl = `data:${result.mimeType};base64,${result.audio}`;
       setPreviousResponseId(result.responseId);
       setTurns((current) => [
@@ -756,21 +802,25 @@ function VoiceWorkspace({
           audio: audioUrl,
         },
       ]);
-      const audio = new Audio(audioUrl);
-      await audio.play().catch(() => undefined);
+      playReply(audioUrl);
     } catch (caught) {
+      if (signal.aborted) return;
       setError(
         caught instanceof Error ? caught.message : "The conversation failed.",
       );
     } finally {
-      setProcessing(false);
+      if (!signal.aborted) {
+        request.current = null;
+        recorder.current = undefined;
+        setProcessing(false);
+      }
     }
   }
 
-  useEffect(
-    () => () => streamRef.current?.getTracks().forEach((track) => track.stop()),
-    [],
-  );
+  useEffect(() => () => {
+    request.current?.abort();
+    audio.current?.pause();
+  }, []);
 
   return (
     <section className="voice-workspace">
@@ -782,7 +832,7 @@ function VoiceWorkspace({
               ? "Listening"
               : processing
                 ? "Preparing the response"
-                : "Press, then speak"}
+                : starting ? "Waiting for microphone access" : "Press, then speak"}
           </h1>
           <p>
             Your voice is transcribed, understood, and answered with an
@@ -798,10 +848,10 @@ function VoiceWorkspace({
           <button
             className="mic-button"
             onClick={recording ? stopRecording : startRecording}
-            disabled={processing}
-            aria-label={recording ? "Stop recording" : "Speak"}
+            disabled={starting || processing}
+            aria-label={recording ? "Stop recording and send" : "Speak"}
           >
-            {processing ? (
+            {starting || processing ? (
               <LoaderCircle className="spin" size={30} />
             ) : recording ? (
               <CircleStop size={30} />
@@ -818,12 +868,17 @@ function VoiceWorkspace({
 
         <span className="voice-action-label">
           {recording
-            ? "Press to finish"
+            ? "Press to finish and send"
             : processing
               ? "Transcription · Response · Speech"
               : `Voice ${voice}`}
         </span>
-        {error && <div className="inline-error voice-error">{error}</div>}
+        {(recording || starting) && (
+          <button type="button" className="quiet-button" onClick={cancelRecording}>
+            Discard recording
+          </button>
+        )}
+        {error && <div role="alert" className="inline-error voice-error">{error}</div>}
       </div>
 
       <aside className="voice-history">
@@ -836,9 +891,11 @@ function VoiceWorkspace({
             <button
               className="icon-button"
               onClick={() => {
+                audio.current?.pause();
                 setTurns([]);
                 setPreviousResponseId("");
               }}
+              disabled={recording || starting || processing}
               aria-label="Clear"
             >
               <Trash2 size={17} />
@@ -863,7 +920,7 @@ function VoiceWorkspace({
                   <p>{turn.answer}</p>
                   <button
                     className="audio-replay"
-                    onClick={() => new Audio(turn.audio).play()}
+                    onClick={() => playReply(turn.audio)}
                   >
                     <Play size={14} fill="currentColor" />
                     Replay
@@ -1686,6 +1743,16 @@ function SettingsPanel({
   const [usageMetric, setUsageMetric] = useState<"cost" | "tokens">("cost");
   const [usageLoading, setUsageLoading] = useState(true);
   const [usageError, setUsageError] = useState("");
+  const usageRequest = useRef<AbortController | null>(null);
+  const panel = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const opener = document.activeElement;
+    panel.current?.querySelector("button")?.focus();
+    return () => {
+      if (opener instanceof HTMLElement) opener.focus();
+    };
+  }, []);
 
   useEffect(() => {
     void loadJournal();
@@ -1693,6 +1760,7 @@ function SettingsPanel({
 
   useEffect(() => {
     void loadUsage();
+    return () => usageRequest.current?.abort();
   }, [usageDays]);
 
   async function loadJournal() {
@@ -1744,20 +1812,26 @@ function SettingsPanel({
   }
 
   async function loadUsage() {
+    usageRequest.current?.abort();
+    const controller = new AbortController();
+    usageRequest.current = controller;
     setUsageLoading(true);
     setUsageError("");
     try {
-      const response = await fetch(`/api/usage?days=${usageDays}`);
+      const response = await fetch(`/api/usage?days=${usageDays}`, { signal: controller.signal });
       if (!response.ok) throw new Error(await readError(response));
-      setUsage(await response.json());
+      const data = await response.json();
+      if (!controller.signal.aborted) setUsage(data);
     } catch (caught) {
+      if (controller.signal.aborted) return;
+      setUsage(null);
       setUsageError(
         caught instanceof Error
           ? caught.message
           : "Unable to load local usage.",
       );
     } finally {
-      setUsageLoading(false);
+      if (!controller.signal.aborted) setUsageLoading(false);
     }
   }
 
@@ -1788,7 +1862,7 @@ function SettingsPanel({
 
   async function saveKey(event: FormEvent) {
     event.preventDefault();
-    if (!apiKey.trim()) return;
+    if (testing || !apiKey.trim()) return;
     setTesting(true);
     setError("");
     try {
@@ -1811,14 +1885,23 @@ function SettingsPanel({
   }
 
   async function removeKey() {
-    await fetch("/api/settings/key", { method: "DELETE" });
-    const response = await fetch("/api/settings/status");
-    setStatus(await response.json());
-    setToast("Session API key removed.");
+    setTesting(true);
+    setError("");
+    try {
+      const response = await fetch("/api/settings/key", { method: "DELETE" });
+      if (!response.ok) throw new Error(await readError(response));
+      setStatus(await response.json());
+      setApiKey("");
+      setToast("Session API key removed.");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unable to remove the session key.");
+    } finally {
+      setTesting(false);
+    }
   }
 
   const usageMaximum = Math.max(
-    1,
+    Number.EPSILON,
     ...(usage?.daily.map((day) =>
       day.categories.reduce(
         (total, category) =>
@@ -1840,9 +1923,30 @@ function SettingsPanel({
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         aria-label="Close settings"
+        tabIndex={-1}
       />
       <motion.aside
         className="settings-panel"
+        role="dialog"
+        aria-label="Settings"
+        aria-modal="true"
+        ref={panel}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") close();
+          if (event.key !== "Tab") return;
+          const controls = event.currentTarget.querySelectorAll<HTMLElement>(
+            'a[href], button:enabled, input:enabled, textarea:enabled, select:enabled',
+          );
+          const first = controls[0];
+          const last = controls[controls.length - 1];
+          if (event.shiftKey && first === document.activeElement) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && last === document.activeElement) {
+            event.preventDefault();
+            first.focus();
+          }
+        }}
         initial={{ x: "100%" }}
         animate={{ x: 0 }}
         exit={{ x: "100%" }}
@@ -1879,7 +1983,7 @@ function SettingsPanel({
                   {status.source === "environment"
                     ? "Key loaded from OPENAI_API_KEY"
                     : status.source === "session"
-                      ? "Key active until the server restarts"
+                      ? "Key active for up to 12 hours or until restart"
                       : "Add a key to use the tools"}
                 </small>
               </div>
@@ -1914,6 +2018,7 @@ function SettingsPanel({
                   <button
                     className="danger-button"
                     type="button"
+                    disabled={testing}
                     onClick={removeKey}
                   >
                     Remove
@@ -1996,6 +2101,7 @@ function SettingsPanel({
                 <span>Period</span>
                 <select
                   value={usageDays}
+                  disabled={usageLoading}
                   onChange={(event) =>
                     setUsageDays(Number(event.target.value))
                   }
@@ -2027,10 +2133,17 @@ function SettingsPanel({
               </div>
             </div>
 
-            {usageLoading && !usage ? (
+            {usageLoading && usage?.days !== usageDays ? (
               <div className="usage-empty">Loading local usage…</div>
             ) : usage ? (
               <>
+                {(usage.invalidLines > 0 || usage.failedWrites > 0) && (
+                  <div className="inline-error" role="status">
+                    Some usage is missing. {usage.invalidLines} invalid ledger lines skipped,{" "}
+                    {usage.failedWrites} writes failed since startup. Check local disk space
+                    and permissions before making more requests.
+                  </div>
+                )}
                 <div className="usage-summary">
                   <div>
                     <strong>
@@ -2255,8 +2368,8 @@ function SettingsPanel({
                 </code>
                 <small>
                   {journalStatus.contentLogging
-                    ? "Prompts and responses are included. API keys and binary files are never logged."
-                    : "Content logging is disabled; only metadata is stored."}
+                    ? "Prompts and responses are included. Review files before sharing."
+                    : "New entries contain operational metadata only."}
                 </small>
               </div>
             )}

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { appendPrivateLine, isRegularFile, sanitize } from "./local-data";
 
 export type UsageCategory = "chat" | "voice" | "image";
 export type UsageCostStatus = "estimated" | "partial" | "unavailable";
@@ -118,9 +119,8 @@ function matchingTextPrice(model: string) {
   const normalized = model.toLowerCase();
   const exact = textPrices.find((price) => normalized === price.id);
   if (exact) return exact;
-  return [...textPrices]
-    .sort((left, right) => right.id.length - left.id.length)
-    .find((price) => normalized.startsWith(`${price.id}-`));
+  const datedModel = normalized.replace(/-\d{4}-\d{2}-\d{2}$/, "");
+  return textPrices.find((price) => datedModel === price.id);
 }
 
 function estimateTextCost(model: string, usage: TokenUsage | undefined) {
@@ -160,8 +160,9 @@ function imageUsageParts(usage: TokenUsage | undefined) {
 }
 
 function estimateImageCost(model: string, usage: TokenUsage | undefined) {
-  if (!usage || !model.toLowerCase().startsWith("gpt-image-2")) return null;
+  if (!usage || !/^gpt-image-2(?:-\d{4}-\d{2}-\d{2})?$/i.test(model)) return null;
   const parts = imageUsageParts(usage);
+  if (parts.inputTextTokens + parts.inputImageTokens !== parts.inputTokens) return null;
   return roundMoney(
     (parts.inputTextTokens * 5 +
       parts.inputImageTokens * 8 +
@@ -193,10 +194,25 @@ function estimateTranscriptionCost(usage: TokenUsage | undefined) {
 }
 
 function ensureDirectory(directory: string) {
-  fs.mkdirSync(directory, { recursive: true });
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+}
+
+function validEntry(value: unknown): value is UsageEntry {
+  if (!value || typeof value !== "object") return false;
+  const entry = value as UsageEntry;
+  return typeof entry.timestamp === "string" && Number.isFinite(Date.parse(entry.timestamp)) &&
+    ["chat", "voice", "image"].includes(entry.category) &&
+    ["estimated", "partial", "unavailable"].includes(entry.costStatus) &&
+    typeof entry.model === "string" && typeof entry.operation === "string" &&
+    Number.isSafeInteger(entry.inputTokens) && entry.inputTokens >= 0 &&
+    Number.isSafeInteger(entry.outputTokens) && entry.outputTokens >= 0 &&
+    (entry.estimatedCostUsd === null
+      ? entry.costStatus === "unavailable"
+      : Number.isFinite(entry.estimatedCostUsd) && entry.estimatedCostUsd >= 0);
 }
 
 export class LocalUsage {
+  private failedWrites = 0;
   readonly directory: string;
   readonly filePath: string;
 
@@ -211,18 +227,24 @@ export class LocalUsage {
 
   private entries() {
     ensureDirectory(this.directory);
-    if (!fs.existsSync(this.filePath)) return [] as UsageEntry[];
-    return fs
-      .readFileSync(this.filePath, "utf8")
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .flatMap((line) => {
+    const entries: UsageEntry[] = [];
+    let invalidLines = 0;
+    if (isRegularFile(this.filePath)) {
+      for (const line of fs.readFileSync(this.filePath, "utf8").split(/\r?\n/)) {
+        if (!line.trim()) continue;
         try {
-          return [JSON.parse(line) as UsageEntry];
+          const entry = JSON.parse(line);
+          if (validEntry(entry)) {
+            entries.push(entry);
+            continue;
+          }
         } catch {
-          return [];
+          // A truncated final line must not invalidate earlier records.
         }
-      });
+        invalidLines++;
+      }
+    }
+    return { entries, invalidLines };
   }
 
   record(input: UsageEntryInput) {
@@ -230,10 +252,20 @@ export class LocalUsage {
       id: crypto.randomUUID(),
       timestamp: new Date().toISOString(),
       ...input,
+      model: sanitize(input.model) as string,
+      operation: sanitize(input.operation) as string,
+      details: sanitize(input.details) as UsageEntry["details"],
     };
-    ensureDirectory(this.directory);
-    fs.appendFileSync(this.filePath, `${JSON.stringify(entry)}\n`, "utf8");
-    return entry;
+    try {
+      ensureDirectory(this.directory);
+      appendPrivateLine(this.filePath, `${JSON.stringify(entry)}\n`);
+      return entry;
+    } catch {
+      // The upstream request already succeeded. Retrying it can bill twice.
+      this.failedWrites++;
+      console.warn("[usage] Could not append to the local ledger.");
+      return null;
+    }
   }
 
   recordText({
@@ -348,8 +380,14 @@ export class LocalUsage {
     today.setHours(0, 0, 0, 0);
     const start = new Date(today);
     start.setDate(start.getDate() - safeDays + 1);
-    const entries = this.entries()
-      .filter((entry) => new Date(entry.timestamp) >= start)
+    const end = new Date(today);
+    end.setDate(end.getDate() + 1);
+    const ledger = this.entries();
+    const entries = ledger.entries
+      .filter((entry) => {
+        const time = new Date(entry.timestamp);
+        return time >= start && time < end;
+      })
       .sort((left, right) => left.timestamp.localeCompare(right.timestamp));
 
     const categories = (["chat", "voice", "image"] as const).map(
@@ -377,13 +415,19 @@ export class LocalUsage {
       },
     );
 
+    const byDate = new Map<string, UsageEntry[]>();
+    for (const entry of entries) {
+      const stamp = localDateStamp(new Date(entry.timestamp));
+      const group = byDate.get(stamp) || [];
+      group.push(entry);
+      byDate.set(stamp, group);
+    }
+
     const daily = Array.from({ length: safeDays }, (_, index) => {
       const date = new Date(start);
       date.setDate(start.getDate() + index);
       const stamp = localDateStamp(date);
-      const dailyEntries = entries.filter(
-        (entry) => localDateStamp(new Date(entry.timestamp)) === stamp,
-      );
+      const dailyEntries = byDate.get(stamp) || [];
       return {
         date: stamp,
         categories: (["chat", "voice", "image"] as const).map((category) => {
@@ -415,6 +459,8 @@ export class LocalUsage {
       directory: this.directory,
       filePath: this.filePath,
       days: safeDays,
+      invalidLines: ledger.invalidLines,
+      failedWrites: this.failedWrites,
       pricingSnapshot,
       totals: {
         requests: entries.length,
@@ -446,11 +492,11 @@ export class LocalUsage {
   }
 
   exportPath() {
-    return fs.existsSync(this.filePath) ? this.filePath : null;
+    return isRegularFile(this.filePath) ? this.filePath : null;
   }
 
   clear() {
-    if (!fs.existsSync(this.filePath)) return false;
+    if (!isRegularFile(this.filePath)) return false;
     fs.rmSync(this.filePath, { force: true });
     return true;
   }

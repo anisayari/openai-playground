@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { appendPrivateLine, isRegularFile, redactString, sanitize } from "./local-data";
 
 export type JournalLevel = "info" | "warn" | "error";
 
@@ -17,54 +18,27 @@ export type JournalEntry = {
 
 type JournalInput = Omit<JournalEntry, "id" | "timestamp">;
 
-const filePattern = /^open-studio-\d{4}-\d{2}-\d{2}-\d{3}\.jsonl$/;
-const defaultMaxBytes = 5 * 1024 * 1024;
-const maxStringLength = 250_000;
+const filePattern = /^open-studio-\d{4}-\d{2}-\d{2}-\d{3,}\.jsonl$/;
 
 function numberFromEnv(value: string | undefined, fallback: number) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-function redactString(value: string) {
-  return value
-    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "[REDACTED_API_KEY]")
-    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}\b/gi, "Bearer [REDACTED]");
-}
-
 function anonymizeSessionId(value: string) {
   return crypto.createHash("sha256").update(value).digest("hex").slice(0, 16);
 }
 
-function sanitize(value: unknown, depth = 0): unknown {
-  if (depth > 8) return "[MAX_DEPTH]";
-  if (value === null || value === undefined) return value;
-  if (typeof value === "string") {
-    const redacted = redactString(value);
-    return redacted.length > maxStringLength
-      ? `${redacted.slice(0, maxStringLength)}\n[TRUNCATED]`
-      : redacted;
+function parseEntry(line: string): JournalEntry | undefined {
+  try {
+    const entry = JSON.parse(line);
+    if (entry && typeof entry === "object" &&
+        ["id", "timestamp", "category", "action", "summary"].every((key) => typeof entry[key] === "string") &&
+        ["info", "warn", "error"].includes(entry.level) &&
+        Number.isFinite(Date.parse(entry.timestamp))) return entry;
+  } catch {
+    // An interrupted write must not hide earlier events.
   }
-  if (typeof value === "number" || typeof value === "boolean") return value;
-  if (typeof value === "bigint") return value.toString();
-  if (Buffer.isBuffer(value)) {
-    return { type: "Buffer", bytes: value.byteLength };
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => sanitize(item, depth + 1));
-  }
-  if (typeof value === "object") {
-    const result: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value)) {
-      if (/api.?key|authorization|cookie|secret|token/i.test(key)) {
-        result[key] = "[REDACTED]";
-      } else {
-        result[key] = sanitize(item, depth + 1);
-      }
-    }
-    return result;
-  }
-  return String(value);
 }
 
 function dateStamp(date = new Date()) {
@@ -75,7 +49,7 @@ function dateStamp(date = new Date()) {
 }
 
 function ensureDirectory(directory: string) {
-  fs.mkdirSync(directory, { recursive: true });
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
 }
 
 export class LocalJournal {
@@ -87,8 +61,8 @@ export class LocalJournal {
     this.directory = path.resolve(
       process.env.OPEN_STUDIO_LOG_DIR || path.join(process.cwd(), "data", "logs"),
     );
-    this.contentLogging = !["0", "false", "off"].includes(
-      String(process.env.OPEN_STUDIO_LOG_CONTENT || "true").toLowerCase(),
+    this.contentLogging = ["1", "true", "on"].includes(
+      String(process.env.OPEN_STUDIO_LOG_CONTENT || "").toLowerCase(),
     );
     this.maxFileBytes =
       numberFromEnv(process.env.OPEN_STUDIO_LOG_MAX_MB, 5) * 1024 * 1024;
@@ -98,9 +72,10 @@ export class LocalJournal {
   private files() {
     ensureDirectory(this.directory);
     return fs
-      .readdirSync(this.directory)
-      .filter((name) => filePattern.test(name))
-      .sort();
+      .readdirSync(this.directory, { withFileTypes: true })
+      .filter((file) => file.isFile() && filePattern.test(file.name))
+      .map((file) => file.name)
+      .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
   }
 
   private nextFilePath(lineBytes: number) {
@@ -108,7 +83,7 @@ export class LocalJournal {
     const todayFiles = this.files().filter((name) => name.startsWith(prefix));
     const currentName = todayFiles.at(-1) || `${prefix}001.jsonl`;
     const currentPath = path.join(this.directory, currentName);
-    const currentSize = fs.existsSync(currentPath)
+    const currentSize = isRegularFile(currentPath)
       ? fs.statSync(currentPath).size
       : 0;
 
@@ -140,33 +115,12 @@ export class LocalJournal {
           : undefined,
       };
       const line = `${JSON.stringify(entry)}\n`;
-      fs.appendFileSync(
-        this.nextFilePath(Buffer.byteLength(line)),
-        line,
-        "utf8",
-      );
+      appendPrivateLine(this.nextFilePath(Buffer.byteLength(line)), line);
       return entry;
     } catch (error) {
       console.error("[journal]", error);
       return null;
     }
-  }
-
-  error(
-    error: unknown,
-    input: Omit<JournalInput, "level" | "data"> & {
-      data?: Record<string, unknown>;
-    },
-  ) {
-    const normalized =
-      error instanceof Error
-        ? { name: error.name, message: error.message, stack: error.stack }
-        : { message: String(error) };
-    return this.write({
-      ...input,
-      level: "error",
-      data: { ...input.data, error: normalized },
-    });
   }
 
   listFiles() {
@@ -197,11 +151,8 @@ export class LocalJournal {
         .filter(Boolean)
         .reverse();
       for (const line of lines) {
-        try {
-          entries.push(JSON.parse(line) as JournalEntry);
-        } catch {
-          // Keep reading older valid entries if one line is incomplete.
-        }
+        const entry = parseEntry(line);
+        if (entry) entries.push(entry);
         if (entries.length >= safeLimit) return entries;
       }
     }
@@ -213,7 +164,7 @@ export class LocalJournal {
     let eventCount = 0;
     for (const file of files) {
       const content = fs.readFileSync(path.join(this.directory, file.name), "utf8");
-      eventCount += content.split(/\r?\n/).filter(Boolean).length;
+      eventCount += content.split(/\r?\n/).filter(parseEntry).length;
     }
     return {
       directory: this.directory,
@@ -231,7 +182,7 @@ export class LocalJournal {
     const resolved = path.resolve(this.directory, name);
     if (
       path.dirname(resolved).toLowerCase() !== this.directory.toLowerCase() ||
-      !fs.existsSync(resolved)
+      !isRegularFile(resolved)
     ) {
       return null;
     }

@@ -1,8 +1,6 @@
-@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700&display=swap");
-
 :root {
   color-scheme: dark;
-  font-family: "DM Sans", sans-serif;
+  font-family: "DM Sans", system-ui, sans-serif;
   color: #f3f5ef;
   background: #090b0a;
   font-synthesis: none;
@@ -111,7 +109,7 @@ a:focus-visible {
 }
 
 .brand-copy strong {
-  font-family: "Manrope", sans-serif;
+  font-family: "Manrope", system-ui, sans-serif;
   font-size: 14px;
   letter-spacing: -0.02em;
 }
@@ -296,7 +294,7 @@ a:focus-visible {
 }
 
 .page-identity span {
-  font-family: "Manrope", sans-serif;
+  font-family: "Manrope", system-ui, sans-serif;
   font-size: 13px;
   font-weight: 600;
 }
@@ -379,7 +377,7 @@ a:focus-visible {
 .empty-state h1,
 .voice-heading h1 {
   margin: 0;
-  font-family: "Manrope", sans-serif;
+  font-family: "Manrope", system-ui, sans-serif;
   font-size: clamp(28px, 4vw, 45px);
   line-height: 1.08;
   letter-spacing: -0.05em;
@@ -458,6 +456,7 @@ a:focus-visible {
 
 .message-content {
   min-width: 0;
+  overflow-wrap: anywhere;
   color: #d9ded8;
   font-size: 14px;
   line-height: 1.72;
@@ -469,6 +468,11 @@ a:focus-visible {
 
 .message-content > :last-child {
   margin-bottom: 0;
+}
+
+.message-content a {
+  color: var(--accent);
+  text-decoration: underline;
 }
 
 .message-content p {
@@ -829,7 +833,7 @@ a:focus-visible {
 
 .panel-heading h2 {
   margin: 7px 0 0;
-  font-family: "Manrope", sans-serif;
+  font-family: "Manrope", system-ui, sans-serif;
   font-size: 17px;
   letter-spacing: -0.03em;
 }
@@ -988,7 +992,7 @@ a:focus-visible {
 .drop-zone h2 {
   margin: 0;
   color: var(--text);
-  font-family: "Manrope", sans-serif;
+  font-family: "Manrope", system-ui, sans-serif;
   font-size: 18px;
 }
 
@@ -1587,7 +1591,7 @@ a:focus-visible {
 
 .settings-header h2 {
   margin: 7px 0 0;
-  font-family: "Manrope", sans-serif;
+  font-family: "Manrope", system-ui, sans-serif;
   font-size: 23px;
   letter-spacing: -0.04em;
 }
@@ -1774,7 +1778,7 @@ a:focus-visible {
 .usage-summary strong {
   overflow: hidden;
   color: var(--text);
-  font-family: "Manrope", sans-serif;
+  font-family: "Manrope", system-ui, sans-serif;
   font-size: 13px;
   text-overflow: ellipsis;
 }
@@ -2013,7 +2017,7 @@ a:focus-visible {
 .journal-summary strong {
   overflow: hidden;
   color: var(--text);
-  font-family: "Manrope", sans-serif;
+  font-family: "Manrope", system-ui, sans-serif;
   font-size: 13px;
   text-overflow: ellipsis;
 }
