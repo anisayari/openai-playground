@@ -18,6 +18,8 @@ for (const width of [390, 1280]) {
     page.setDefaultTimeout(7000);
     const errors: string[] = [];
     let configured = true;
+    let revision = "first";
+    let rejected = 0;
     const calls: { message: string; previousResponseId?: string }[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
     // Nothing is sent to a running API, even when the developer has a local key.
@@ -29,11 +31,13 @@ for (const width of [390, 1280]) {
         if (path === "/") return route.fulfill({ path: "dist/index.html" });
         if (assets.has(path)) return route.fulfill({ path: "dist" + path });
         if (path === "/api/settings/key" && request.method() === "DELETE") {
+          if (request.headers()["x-open-studio-revision"] !== revision) errors.push("Incorrect deletion revision");
           configured = false;
-          return route.fulfill({ json: { configured, source: "none" } });
+          revision = "none";
+          return route.fulfill({ json: { configured, source: "none", revision } });
         }
         if (path === "/api/settings/status") {
-          return route.fulfill({ json: { configured, source: configured ? "session" : "none" } });
+          return route.fulfill({ json: { configured, source: configured ? "session" : "none", revision } });
         }
         if (path === "/api/journal/status") {
           return route.fulfill({ json: { eventCount: 0, files: [], totalBytes: 0, lastEventAt: null } });
@@ -45,6 +49,13 @@ for (const width of [390, 1280]) {
           return route.fulfill({ json: { totals, categories: [], daily: [], days: 30, invalidLines: 0 } });
         }
         if (path === "/api/chat") {
+          if (request.headers()["x-open-studio-revision"] !== revision) {
+            rejected++;
+            return route.fulfill({
+              status: 409, headers: { "X-Open-Studio-Session-Changed": "1" },
+              json: { error: "API session changed" },
+            });
+          }
           calls.push(request.postDataJSON());
           const events: object[] = [{ type: "delta", text: "Réponse " + calls.length }];
           if (calls.length !== 2) events.push({ type: "done", responseId: "reply-" + calls.length });
@@ -88,6 +99,58 @@ for (const width of [390, 1280]) {
     assert.equal(await page.locator(".message").count(), 0);
     await send("Fresh");
     assert.equal(calls[3].previousResponseId, undefined);
+    // Another tab can rotate the HttpOnly cookie without changing the source.
+    await input.fill("Previous account draft");
+    revision = "second";
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.locator(".message").first().waitFor({ state: "detached" });
+    assert.equal(await input.inputValue(), "");
+    await send("New account");
+    assert.equal(calls[4].previousResponseId, undefined);
+    // A cookie can also change while this tab still has focus. Do not retry
+    // a paid request or attach the old account's response id on the next send.
+    revision = "third";
+    await input.fill("Do not replay");
+    await input.press("Enter");
+    await page.locator(".message").first().waitFor({ state: "detached" });
+    assert.equal(rejected, 1);
+    assert.equal(calls.length, 5);
+    await send("Explicit send");
+    assert.equal(calls[5].previousResponseId, undefined);
+    assert.equal(calls[5].message, "Explicit send");
+    // Static browser JS keeps the fixture independent of tsx's module helpers.
+    await page.evaluate(`
+      Object.defineProperty(navigator, "mediaDevices", { value: {
+        getUserMedia: async () => ({ getTracks: () => [{
+          stop() { document.documentElement.dataset.micReleased = "true"; },
+        }] }),
+      } });
+      Object.defineProperty(window, "MediaRecorder", { value: class {
+        static isTypeSupported() { return true; }
+        state = "inactive";
+        start() { this.state = "recording"; }
+        stop() { this.state = "inactive"; }
+      } });
+    `);
+    await button("Voice").click();
+    await button("Speak").click();
+    await button("Discard recording").waitFor();
+    revision = "fourth";
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await button("Speak").waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.micReleased), "true");
+    await button("Images").click();
+    const prompt = page.getByLabel("Describe your image");
+    await prompt.fill("Previous image prompt");
+    revision = "fifth";
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.waitForFunction(() => {
+      const field = document.querySelector<HTMLTextAreaElement>(".image-workspace textarea");
+      return field?.value === "";
+    });
+    await button("Chat").click();
+    await send("After voice and image resets");
+    assert.equal(calls[6].previousResponseId, undefined);
     await button("Settings").click();
     const panel = page.getByRole("dialog", { name: "Settings" });
     await panel.waitFor();

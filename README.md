@@ -149,6 +149,19 @@ during requests. Each activation rotates the session cookie. The server
 forgets the key on removal, on restart or after 12 hours. If you also
 configured an environment key it becomes active again at that point.
 
+Tabs on the same origin share the active key. When that key expires, is
+removed, or changes in another tab, the browser clears chat, voice and image
+workspaces on refresh of the connection status. Save anything you want to keep
+before switching keys. A request using an outdated session is refused and
+never replayed automatically. Check Settings before resubmitting. Changing the
+key cannot undo charges for work already accepted by the provider.
+
+Custom clients can copy the public `revision` from `GET /api/settings/status`
+into the `X-Open-Studio-Revision` header for key changes and model requests.
+HTTP 409 with `X-Open-Studio-Session-Changed: 1` means the session changed.
+This optional check does not grant access or reveal the session cookie.
+Older clients that omit the header continue using the active key.
+
 ### From a `.env` file
 
 ```powershell

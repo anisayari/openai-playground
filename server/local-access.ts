@@ -18,14 +18,18 @@ export function isLocalRequest(host?: string, origin?: string, site?: string) {
 }
 
 export class SessionKeys {
-  private keys = new Map<string, { key: string; expires: number; timer: NodeJS.Timeout }>();
+  private keys = new Map<string, { key: string; revision: string; expires: number; timer: NodeJS.Timeout }>();
 
-  get(id?: string) {
+  lookup(id?: string) {
     if (!id) return;
     const entry = this.keys.get(id);
     if (!entry) return;
-    if (entry.expires > Date.now()) return entry.key;
+    if (entry.expires > Date.now()) return { key: entry.key, revision: entry.revision };
     this.remove(id);
+  }
+
+  get(id?: string) {
+    return this.lookup(id)?.key;
   }
 
   activate(key: string, previousId?: string) {
@@ -34,7 +38,7 @@ export class SessionKeys {
     const id = randomUUID();
     const timer = setTimeout(() => this.remove(id), sessionLifetime);
     timer.unref();
-    this.keys.set(id, { key, expires: Date.now() + sessionLifetime, timer });
+    this.keys.set(id, { key, revision: randomUUID(), expires: Date.now() + sessionLifetime, timer });
     return id;
   }
 

@@ -1,5 +1,6 @@
 import "dotenv/config";
 import fs from "node:fs";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import cookieParser from "cookie-parser";
@@ -19,6 +20,10 @@ export const app = express();
 const port = Number(process.env.PORT || 8787);
 const sessionCookie = "open_studio_session";
 const sessionKeys = new SessionKeys();
+// This public revision grants no access. It changes when the local server
+// restarts and is independent of the secret key and the HttpOnly cookie.
+const environmentRevision = randomUUID();
+class SessionChanged extends Error {}
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 25 * 1024 * 1024, fields: 24, fieldSize: 256 * 1024, parts: 42 },
@@ -66,8 +71,33 @@ function getSessionId(req: Request) {
   return typeof id === "string" ? id : undefined;
 }
 
+function credentials(id?: string) {
+  const session = sessionKeys.lookup(id);
+  const apiKey = session?.key || process.env.OPENAI_API_KEY;
+  const status = {
+    configured: Boolean(apiKey),
+    source: session ? "session" : apiKey ? "environment" : "none",
+    revision: session?.revision ?? (apiKey ? environmentRevision : "none"),
+  };
+  return { apiKey, status };
+}
+
+function checkedCredentials(req: Request) {
+  const current = credentials(getSessionId(req));
+  const revision = req.get("x-open-studio-revision");
+  if (revision !== undefined && revision !== current.status.revision) throw new SessionChanged();
+  return current;
+}
+
+// Check before accepting multipart input, and again when resolving the client
+// in case a session expired during the upload. Older CLI clients omit the header.
+app.use(["/api/settings/key", "/api/chat", "/api/voice", "/api/images"], (req, _res, next) => {
+  checkedCredentials(req);
+  next();
+});
+
 function getClient(req: Request) {
-  const apiKey = sessionKeys.get(getSessionId(req)) || process.env.OPENAI_API_KEY;
+  const { apiKey } = checkedCredentials(req);
   if (!apiKey) {
     const error = new Error(
       "Add a valid OpenAI API key in Settings.",
@@ -256,15 +286,7 @@ app.delete("/api/usage", (_req, res) => {
 });
 
 app.get("/api/settings/status", (req, res) => {
-  const sessionKey = sessionKeys.get(getSessionId(req));
-  res.json({
-    configured: Boolean(sessionKey || process.env.OPENAI_API_KEY),
-    source: sessionKey
-      ? "session"
-      : process.env.OPENAI_API_KEY
-        ? "environment"
-        : "none",
-  });
+  res.json(credentials(getSessionId(req)).status);
 });
 
 app.post("/api/settings/key", async (req, res, next) => {
@@ -278,6 +300,7 @@ app.post("/api/settings/key", async (req, res, next) => {
 
     const client = new OpenAI({ apiKey });
     const models = await client.models.list();
+    checkedCredentials(req);
     const sessionId = sessionKeys.activate(apiKey, getSessionId(req));
     res.cookie(sessionCookie, sessionId, {
       httpOnly: true,
@@ -295,6 +318,7 @@ app.post("/api/settings/key", async (req, res, next) => {
 
     res.json({
       ok: true,
+      ...credentials(sessionId).status,
       message: "Valid key activated for this local session.",
       modelsVisible: models.data.length,
     });
@@ -316,8 +340,7 @@ app.delete("/api/settings/key", (req, res) => {
   });
   res.json({
     ok: true,
-    configured: Boolean(process.env.OPENAI_API_KEY),
-    source: process.env.OPENAI_API_KEY ? "environment" : "none",
+    ...credentials().status,
   });
 });
 
@@ -796,6 +819,10 @@ if (fs.existsSync(distPath)) {
 
 app.use(
   (error: unknown, req: Request, res: Response, _next: NextFunction) => {
+    if (error instanceof SessionChanged && !res.headersSent) {
+      res.setHeader("X-Open-Studio-Session-Changed", "1");
+      return res.status(409).json({ error: "The active API key changed. Review Settings and try again." });
+    }
     const apiError = cleanApiError(error);
     journal.write({
       level: "error",

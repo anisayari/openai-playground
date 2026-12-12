@@ -257,3 +257,105 @@ test("the chat route streams through the SDK, preserves refusals and accounts fo
   assert.equal(fetchMock.mock.callCount(), 3);
   assert.doesNotMatch(JSON.stringify([journal.recent(), localUsage.summary()]), /private-(question|reply|partial)/);
 });
+
+test("stale tabs cannot submit or replace a key after rotation or environment fallback", async (t) => {
+  const calls = t.mock.method(globalThis, "fetch", async (url: string) =>
+    String(url).endsWith("/responses")
+      ? new Response('data: {"type":"error","message":"synthetic"}\n\n', {
+          headers: { "content-type": "text/event-stream" },
+        })
+      : Response.json({ object: "list", data: [{ id: "fixture" }] }),
+  );
+  const activate = (headers = {}) =>
+    request("POST", "/api/settings/key", JSON.stringify({ apiKey: sampleKey }), headers);
+  const cookieOf = (result: Awaited<ReturnType<typeof activate>>) =>
+    String(result.headers["set-cookie"]).split(";")[0];
+  const first = await activate();
+  const firstCookie = cookieOf(first);
+  const previous = (await request("GET", "/api/settings/status", "", { cookie: firstCookie })).body;
+  const revision = previous.revision ?? "previous-session";
+  const second = await activate({ cookie: firstCookie, "x-open-studio-revision": revision });
+  assert.equal(second.status, 200);
+  const cookie = cookieOf(second);
+  const stale = { cookie, "x-open-studio-revision": revision };
+  for (const route of ["/api/chat", "/api/voice", "/api/images/generate", "/api/images/edit"]) {
+    const result = await request("POST", route, JSON.stringify({ message: "private draft" }), stale);
+    assert.equal(calls.mock.callCount(), 2, "stale credentials must be rejected before provider calls");
+    assert.equal(result.status, 409, route);
+    assert.equal(result.headers["x-open-studio-session-changed"], "1");
+  }
+  assert.equal((await request("DELETE", "/api/settings/key", "", stale)).status, 409);
+  assert.equal((await activate(stale)).status, 409);
+  assert.equal(calls.mock.callCount(), 2);
+
+  const active = (await request("GET", "/api/settings/status", "", { cookie })).body;
+  assert.equal(active.source, "session");
+  assert.ok(active.revision && active.revision !== previous.revision);
+  assert.equal(active.revision, second.body.revision);
+  assert.equal(first.body.revision, previous.revision);
+  assert.ok(!cookie.includes(active.revision));
+  assert.ok(!JSON.stringify(active).includes(sampleKey));
+  process.env.OPENAI_API_KEY = "fixture";
+  t.after(() => { delete process.env.OPENAI_API_KEY; });
+  const current = { cookie, "x-open-studio-revision": active.revision };
+  const removed = await request("DELETE", "/api/settings/key", "", current);
+  assert.equal(removed.status, 200);
+  assert.equal(removed.body.source, "environment");
+  assert.notEqual(removed.body.revision, active.revision);
+  assert.equal((await request("POST", "/api/chat", "{}", current)).status, 409);
+  assert.equal((await request("POST", "/api/chat", "{}", {
+    "x-open-studio-revision": removed.body.revision,
+  })).status, 400);
+  assert.equal(calls.mock.callCount(), 2);
+});
+
+test("an in-flight key check cannot restore a session removed in another tab", async (t) => {
+  let release!: () => void;
+  let entered!: () => void;
+  const waiting = new Promise<void>((resolve) => { release = resolve; });
+  const checking = new Promise<void>((resolve) => { entered = resolve; });
+  let count = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    if (++count === 2) {
+      entered();
+      await waiting;
+    }
+    return Response.json({ object: "list", data: [{ id: "fixture" }] });
+  });
+  const body = JSON.stringify({ apiKey: sampleKey });
+  const first = await request("POST", "/api/settings/key", body);
+  const headers = {
+    cookie: String(first.headers["set-cookie"]).split(";")[0],
+    "x-open-studio-revision": first.body.revision,
+  };
+  const pending = request("POST", "/api/settings/key", body, headers);
+  await checking;
+  const removed = await request("DELETE", "/api/settings/key", "", headers);
+  release();
+  assert.equal(removed.status, 200);
+  const late = await pending;
+  assert.equal(late.status, 409);
+  assert.equal(late.headers["set-cookie"], undefined);
+  assert.equal((await request("GET", "/api/settings/status", "", headers)).body.source, "none");
+});
+
+test("expiry during an open page cannot charge the environment key", async (t) => {
+  const calls = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ object: "list", data: [{ id: "fixture" }] }),
+  );
+  process.env.OPENAI_API_KEY = "fixture";
+  t.after(() => { delete process.env.OPENAI_API_KEY; });
+  const first = await request("POST", "/api/settings/key", JSON.stringify({ apiKey: sampleKey }));
+  const headers = {
+    cookie: String(first.headers["set-cookie"]).split(";")[0],
+    "x-open-studio-revision": first.body.revision,
+  };
+  const expired = Date.now() + sessionLifetime;
+  t.mock.method(Date, "now", () => expired);
+  const result = await request("POST", "/api/images/generate", JSON.stringify({ prompt: "mock" }), headers);
+  assert.equal(result.status, 409);
+  assert.equal(calls.mock.callCount(), 1);
+  const fallback = await request("GET", "/api/settings/status", "", headers);
+  assert.equal(fallback.body.source, "environment");
+  assert.notEqual(fallback.body.revision, first.body.revision);
+});

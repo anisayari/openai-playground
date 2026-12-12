@@ -39,6 +39,7 @@ import {
   lazy,
   memo,
   Suspense,
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -62,7 +63,9 @@ type VoiceTurn = { id: string; transcript: string; answer: string; audio: string
 type ApiStatus = {
   configured: boolean;
   source: "session" | "environment" | "none";
+  revision: string;
 };
+type SessionRequest = (url: string, init: RequestInit) => Promise<Response>;
 type JournalEntry = {
   id: string;
   timestamp: string;
@@ -258,13 +261,16 @@ function readPreference(name: string) {
 
 function App() {
   const [mode, setMode] = useState<Mode>("chat");
-  const [chatSession, setChatSession] = useState(0);
+  const [workspaceSession, setWorkspaceSession] = useState(0);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [status, setStatus] = useState<ApiStatus>({
     configured: false,
     source: "none",
+    revision: "none",
   });
+  const activeStatus = useRef(status);
+  const pendingStatus = useRef<AbortController | null>(null);
   const [toast, setToast] = useState("");
 
   const [model, setModel] = useState(
@@ -279,28 +285,51 @@ function App() {
     () => readPreference("open-studio-voice") || "marin",
   );
 
-  useEffect(() => {
-    if (settingsOpen) return;
-    let active: AbortController | undefined;
-    function refreshStatus() {
-      active?.abort();
-      const controller = new AbortController();
-      active = controller;
-      fetch("/api/settings/status", { signal: controller.signal })
-        .then(async (response) => {
-          if (!response.ok) return;
-          const next = await response.json();
-          if (!controller.signal.aborted) setStatus(next);
-        })
-        .catch(() => undefined);
+  const acceptStatus = useCallback((next: ApiStatus) => {
+    pendingStatus.current?.abort();
+    const previous = activeStatus.current;
+    if (previous.configured && previous.revision !== next.revision) {
+      // The HttpOnly session cookie is shared across tabs. Never carry chat
+      // IDs, recordings or image selections into a different account.
+      setWorkspaceSession((value) => value + 1);
+      setToast("API session changed. Previous workspaces have been cleared.");
     }
+    activeStatus.current = next;
+    setStatus(next);
+  }, []);
+
+  const refreshStatus = useCallback(() => {
+    pendingStatus.current?.abort();
+    const controller = new AbortController();
+    pendingStatus.current = controller;
+    fetch("/api/settings/status", { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const next = await response.json();
+        if (!controller.signal.aborted) acceptStatus(next);
+      })
+      .catch(() => undefined);
+  }, [acceptStatus]);
+
+  useEffect(() => {
     refreshStatus();
     window.addEventListener("focus", refreshStatus);
     return () => {
-      active?.abort();
+      pendingStatus.current?.abort();
       window.removeEventListener("focus", refreshStatus);
     };
-  }, [settingsOpen]);
+  }, [refreshStatus]);
+
+  const sessionRequest: SessionRequest = async (url, init) => {
+    const headers = new Headers(init.headers);
+    headers.set("X-Open-Studio-Revision", status.revision);
+    const response = await fetch(url, { ...init, headers });
+    if (response.status === 409 && response.headers.get("X-Open-Studio-Session-Changed") === "1") {
+      // Refresh only the status. Never replay a billable action automatically.
+      refreshStatus();
+    }
+    return response;
+  };
 
   useEffect(() => {
     try {
@@ -434,15 +463,16 @@ function App() {
         {/* Keep chat in this tab only. Voice and image resources still unmount on exit. */}
         <div className="workspace" hidden={mode !== "chat"}>
           <ChatWorkspace
-            key={chatSession}
+            key={workspaceSession}
             active={mode === "chat"}
             model={model}
             instructions={instructions}
             requireKey={requireKey}
+            sessionRequest={sessionRequest}
           />
         </div>
         {mode !== "chat" && (
-          <AnimatePresence mode="wait">
+          <AnimatePresence mode="wait" key={workspaceSession}>
             <motion.div
               key={mode}
               className="workspace"
@@ -456,9 +486,10 @@ function App() {
                   model={model}
                   voice={voice}
                   requireKey={requireKey}
+                  sessionRequest={sessionRequest}
                 />
               ) : (
-                <ImageWorkspace requireKey={requireKey} setToast={setToast} />
+                <ImageWorkspace requireKey={requireKey} setToast={setToast} sessionRequest={sessionRequest} />
               )}
             </motion.div>
           </AnimatePresence>
@@ -490,11 +521,8 @@ function App() {
         {settingsOpen && (
           <SettingsPanel
             status={status}
-            setStatus={(next) => {
-              // A new key must not reuse a previous account's response id.
-              if (status.configured) setChatSession((value) => value + 1);
-              setStatus(next);
-            }}
+            setStatus={acceptStatus}
+            sessionRequest={sessionRequest}
             close={() => setSettingsOpen(false)}
             model={model}
             setModel={setModel}
@@ -529,11 +557,13 @@ function ChatWorkspace({
   model,
   instructions,
   requireKey,
+  sessionRequest,
 }: {
   active: boolean;
   model: string;
   instructions: string;
   requireKey: () => boolean;
+  sessionRequest: SessionRequest;
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -577,7 +607,7 @@ function ChatWorkspace({
     setError("");
 
     try {
-      const response = await fetch("/api/chat", {
+      const response = await sessionRequest("/api/chat", {
         signal: controller.signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -739,10 +769,12 @@ function VoiceWorkspace({
   model,
   voice,
   requireKey,
+  sessionRequest,
 }: {
   model: string;
   voice: string;
   requireKey: () => boolean;
+  sessionRequest: SessionRequest;
 }) {
   const [recording, setRecording] = useState(false);
   const [processing, setProcessing] = useState(false);
@@ -811,7 +843,7 @@ function VoiceWorkspace({
       if (previousResponseId) {
         form.append("previousResponseId", previousResponseId);
       }
-      const response = await fetch("/api/voice", { method: "POST", body: form, signal });
+      const response = await sessionRequest("/api/voice", { method: "POST", body: form, signal });
       if (!response.ok) throw new Error(await readError(response));
       const result = await response.json();
       if (signal.aborted) return;
@@ -961,9 +993,11 @@ function VoiceWorkspace({
 
 function ImageWorkspace({
   requireKey,
+  sessionRequest,
   setToast,
 }: {
   requireKey: () => boolean;
+  sessionRequest: SessionRequest;
   setToast: (message: string) => void;
 }) {
   const [tab, setTab] = useState<"generate" | "edit">("generate");
@@ -999,6 +1033,7 @@ function ImageWorkspace({
   const referenceInput = useRef<HTMLInputElement>(null);
   const referenceUrls = useRef(new Set<string>());
   const editorRef = useRef<ImageEditorHandle>(null);
+  const imageRequest = useRef<AbortController | null>(null);
 
   const size =
     sizePreset === "custom"
@@ -1009,6 +1044,7 @@ function ImageWorkspace({
 
   useEffect(
     () => () => {
+      imageRequest.current?.abort();
       for (const url of referenceUrls.current) URL.revokeObjectURL(url);
     },
     [],
@@ -1101,7 +1137,9 @@ function ImageWorkspace({
   }
 
   async function generateImage() {
-    if (!prompt.trim() || loading || !requireKey()) return;
+    if (!prompt.trim() || imageRequest.current || !requireKey()) return;
+    const controller = new AbortController();
+    imageRequest.current = controller;
     setLoading(true);
     setError("");
     try {
@@ -1114,13 +1152,13 @@ function ImageWorkspace({
               }
               appendImageOptions(form);
               form.append("workflow", "reference");
-              return fetch("/api/images/edit", {
-                method: "POST",
+              return sessionRequest("/api/images/edit", {
+                method: "POST", signal: controller.signal,
                 body: form,
               });
             })()
-          : await fetch("/api/images/generate", {
-              method: "POST",
+          : await sessionRequest("/api/images/generate", {
+              method: "POST", signal: controller.signal,
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 prompt,
@@ -1134,6 +1172,7 @@ function ImageWorkspace({
             });
       if (!response.ok) throw new Error(await readError(response));
       const data = await response.json();
+      controller.signal.throwIfAborted();
       const image = `data:${data.mimeType};base64,${data.image}`;
       const generatedExtension = outputFormat === "jpeg" ? "jpg" : outputFormat;
       setResult(image);
@@ -1142,6 +1181,7 @@ function ImageWorkspace({
       setSourceFile(
         await dataUrlToFile(image, `generation.${generatedExtension}`),
       );
+      controller.signal.throwIfAborted();
       registerIteration(
         image,
         outputFormat,
@@ -1153,16 +1193,20 @@ function ImageWorkspace({
           : "Image generated. You can now edit it.",
       );
     } catch (caught) {
+      if (controller.signal.aborted) return;
       setError(
         caught instanceof Error ? caught.message : "Image generation failed.",
       );
     } finally {
+      imageRequest.current = null;
       setLoading(false);
     }
   }
 
   async function editImage() {
-    if (!source || !prompt.trim() || loading || !requireKey()) return;
+    if (!source || !prompt.trim() || imageRequest.current || !requireKey()) return;
+    const controller = new AbortController();
+    imageRequest.current = controller;
     setLoading(true);
     setError("");
     try {
@@ -1178,22 +1222,25 @@ function ImageWorkspace({
       appendImageOptions(form);
       form.append("workflow", "edit");
 
-      const response = await fetch("/api/images/edit", {
-        method: "POST",
+      const response = await sessionRequest("/api/images/edit", {
+        method: "POST", signal: controller.signal,
         body: form,
       });
       if (!response.ok) throw new Error(await readError(response));
       const data = await response.json();
+      controller.signal.throwIfAborted();
       const image = `data:${data.mimeType};base64,${data.image}`;
       setResult(image);
       setResultFormat(outputFormat);
       registerIteration(image, outputFormat, "edited");
       setToast("Edit completed.");
     } catch (caught) {
+      if (controller.signal.aborted) return;
       setError(
         caught instanceof Error ? caught.message : "Image editing failed.",
       );
     } finally {
+      imageRequest.current = null;
       setLoading(false);
     }
   }
@@ -1735,6 +1782,7 @@ function ImageWorkspace({
 function SettingsPanel({
   status,
   setStatus,
+  sessionRequest,
   close,
   model,
   setModel,
@@ -1746,6 +1794,7 @@ function SettingsPanel({
 }: {
   status: ApiStatus;
   setStatus: (status: ApiStatus) => void;
+  sessionRequest: SessionRequest;
   close: () => void;
   model: string;
   setModel: (model: string) => void;
@@ -1902,13 +1951,13 @@ function SettingsPanel({
     setTesting(true);
     setError("");
     try {
-      const response = await fetch("/api/settings/key", {
+      const response = await sessionRequest("/api/settings/key", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ apiKey }),
       });
       if (!response.ok) throw new Error(await readError(response));
-      setStatus({ configured: true, source: "session" });
+      setStatus(await response.json());
       setApiKey("");
       setToast("API key tested and activated.");
     } catch (caught) {
@@ -1924,7 +1973,7 @@ function SettingsPanel({
     setTesting(true);
     setError("");
     try {
-      const response = await fetch("/api/settings/key", { method: "DELETE" });
+      const response = await sessionRequest("/api/settings/key", { method: "DELETE" });
       if (!response.ok) throw new Error(await readError(response));
       setStatus(await response.json());
       setApiKey("");
