@@ -2287,8 +2287,8 @@ function SettingsPanel({
                       : ""}
                     {usage.totals.unpricedRequests > 0
                       ? `${usage.totals.unpricedRequests} request${
-                          usage.totals.unpricedRequests === 1 ? " uses" : "s use"
-                        } a model without a local price estimate.`
+                          usage.totals.unpricedRequests === 1 ? " lacks" : "s lack"
+                        } a local price or complete token counts.`
                       : "Estimates use the token usage returned by the API."}
                   </small>
                 </div>

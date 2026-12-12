@@ -99,9 +99,20 @@ const textPrices: TextPrice[] = [
   { id: "o3", input: 2, cached: 0.5, output: 8 },
 ];
 
+function isTokenCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 function safeNumber(value: unknown) {
-  const number = Number(value);
-  return Number.isFinite(number) && number > 0 ? number : 0;
+  return isTokenCount(value) ? value : 0;
+}
+
+// Keep known counts for the ledger, but never price an absent count as zero.
+function hasTotals(usage: TokenUsage | undefined): usage is TokenUsage & {
+  input_tokens: number;
+  output_tokens: number;
+} {
+  return isTokenCount(usage?.input_tokens) && isTokenCount(usage?.output_tokens);
 }
 
 function roundMoney(value: number) {
@@ -124,16 +135,13 @@ function matchingTextPrice(model: string) {
 }
 
 function estimateTextCost(model: string, usage: TokenUsage | undefined) {
-  if (!usage) return null;
+  if (!hasTotals(usage)) return null;
   const price = matchingTextPrice(model);
   if (!price) return null;
 
-  const inputTokens = safeNumber(usage.input_tokens);
-  const outputTokens = safeNumber(usage.output_tokens);
-  const cachedTokens = Math.min(
-    inputTokens,
-    safeNumber(usage.input_tokens_details?.cached_tokens),
-  );
+  const { input_tokens: inputTokens, output_tokens: outputTokens } = usage;
+  const cachedTokens = usage.input_tokens_details?.cached_tokens ?? 0;
+  if (!isTokenCount(cachedTokens) || cachedTokens > inputTokens) return null;
   const rate =
     price.longContext && inputTokens > price.longContext.threshold
       ? price.longContext
@@ -160,14 +168,12 @@ function imageUsageParts(usage: TokenUsage | undefined) {
 }
 
 function estimateImageCost(model: string, usage: TokenUsage | undefined) {
-  if (!usage || !/^gpt-image-2(?:-\d{4}-\d{2}-\d{2})?$/i.test(model)) return null;
-  const parts = imageUsageParts(usage);
-  if (parts.inputTextTokens + parts.inputImageTokens !== parts.inputTokens) return null;
+  if (!hasTotals(usage) || !/^gpt-image-2(?:-\d{4}-\d{2}-\d{2})?$/i.test(model)) return null;
+  const { text_tokens = 0, image_tokens = 0 } = usage.input_tokens_details ?? {};
+  if (!isTokenCount(text_tokens) || !isTokenCount(image_tokens)) return null;
+  if (text_tokens + image_tokens !== usage.input_tokens) return null;
   return roundMoney(
-    (parts.inputTextTokens * 5 +
-      parts.inputImageTokens * 8 +
-      parts.outputTokens * 30) /
-      1_000_000,
+    (text_tokens * 5 + image_tokens * 8 + usage.output_tokens * 30) / 1_000_000,
   );
 }
 
@@ -185,11 +191,9 @@ function transcriptionUsageParts(usage: TokenUsage | undefined) {
 }
 
 function estimateTranscriptionCost(usage: TokenUsage | undefined) {
-  if (!usage) return null;
+  if (!hasTotals(usage)) return null;
   return roundMoney(
-    (safeNumber(usage.input_tokens) * 2.5 +
-      safeNumber(usage.output_tokens) * 10) /
-      1_000_000,
+    (usage.input_tokens * 2.5 + usage.output_tokens * 10) / 1_000_000,
   );
 }
 
@@ -204,11 +208,10 @@ function validEntry(value: unknown): value is UsageEntry {
     ["chat", "voice", "image"].includes(entry.category) &&
     ["estimated", "partial", "unavailable"].includes(entry.costStatus) &&
     typeof entry.model === "string" && typeof entry.operation === "string" &&
-    Number.isSafeInteger(entry.inputTokens) && entry.inputTokens >= 0 &&
-    Number.isSafeInteger(entry.outputTokens) && entry.outputTokens >= 0 &&
-    (entry.estimatedCostUsd === null
-      ? entry.costStatus === "unavailable"
-      : Number.isFinite(entry.estimatedCostUsd) && entry.estimatedCostUsd >= 0);
+    isTokenCount(entry.inputTokens) && isTokenCount(entry.outputTokens) &&
+    (entry.costStatus === "unavailable"
+      ? entry.estimatedCostUsd === null
+      : entry.estimatedCostUsd !== null && Number.isFinite(entry.estimatedCostUsd) && entry.estimatedCostUsd >= 0);
 }
 
 export class LocalUsage {
@@ -376,17 +379,16 @@ export class LocalUsage {
     const safeDays = Number.isFinite(parsedDays)
       ? Math.min(365, Math.max(1, Math.round(parsedDays)))
       : 30;
-    const today = new Date();
+    const now = new Date();
+    const today = new Date(now);
     today.setHours(0, 0, 0, 0);
     const start = new Date(today);
     start.setDate(start.getDate() - safeDays + 1);
-    const end = new Date(today);
-    end.setDate(end.getDate() + 1);
     const ledger = this.entries();
     const entries = ledger.entries
       .filter((entry) => {
         const time = new Date(entry.timestamp);
-        return time >= start && time < end;
+        return time >= start && time <= now;
       })
       .sort((left, right) => left.timestamp.localeCompare(right.timestamp));
 

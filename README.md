@@ -195,8 +195,10 @@ DELETE /api/journal
 The usage view flags skipped invalid lines and writes that failed since
 startup. A local recording failure does not invalidate a completed API
 response. Check the original ledger before clearing it. Old files are not
-rewritten. Unknown models and incomplete image token breakdowns are shown
-as unpriced.
+rewritten. Estimates require a known model, valid input and output token
+counts, and a consistent token breakdown for images. When an estimate is
+unavailable, the ledger still counts the request and its known tokens.
+Future-dated entries are excluded until their timestamp is reached.
 
 The local server also exposes the usage ledger:
 
