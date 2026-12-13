@@ -137,6 +137,21 @@ export class LocalJournal {
       });
   }
 
+  async *exportChunks() {
+    for (const file of this.files()) {
+      const filePath = this.resolveFile(file);
+      if (!filePath) continue;
+      let terminated = true;
+      for await (const chunk of fs.createReadStream(filePath)) {
+        terminated = chunk[chunk.length - 1] === 10;
+        yield chunk;
+      }
+      // A file can be missing its final newline after an interruption.
+      // Keep any damaged tail separate from the next file's first entry.
+      if (!terminated) yield Buffer.from("\n");
+    }
+  }
+
   recent(limit = 50) {
     const parsedLimit = Number(limit);
     const safeLimit = Number.isFinite(parsedLimit)

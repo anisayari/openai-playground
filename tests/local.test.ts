@@ -359,3 +359,68 @@ test("expiry during an open page cannot charge the environment key", async (t) =
   assert.equal(fallback.body.source, "environment");
   assert.notEqual(fallback.body.revision, first.body.revision);
 });
+
+test("a rotated export separates files without final newlines and preserves damaged tails", async (t) => {
+  const previous = process.env.OPEN_STUDIO_LOG_DIR!;
+  process.env.OPEN_STUDIO_LOG_DIR = path.join(root, "export-test");
+  t.after(() => { process.env.OPEN_STUDIO_LOG_DIR = previous; });
+  const fixture = new LocalJournal();
+  const lines = ["A", "B", "C"].map((id) => JSON.stringify({
+    ...event, timestamp: new Date().toISOString(), id, summary: "é".repeat(34_000) + id,
+  }));
+  const files = [lines[0], "", lines[1] + "\n" + '{"partial":', lines[2] + "\n"];
+  files.forEach((text, i) => fs.writeFileSync(
+    path.join(fixture.directory, `open-studio-2026-01-01-00${i + 1}.jsonl`), text,
+  ));
+  const chunks = [];
+  for await (const chunk of fixture.exportChunks()) chunks.push(chunk);
+  const output = Buffer.concat(chunks).toString();
+  assert.equal(output, lines[0] + "\n" + lines[1] + '\n{"partial":\n' + lines[2] + "\n");
+  assert.equal(fixture.status().eventCount, 3);
+});
+
+test("chat recovers visible final text, missing suffixes and incomplete output without logging them", async (t) => {
+  process.env.OPENAI_API_KEY = "fixture";
+  t.after(() => { delete process.env.OPENAI_API_KEY; });
+  localUsage.clear();
+  const delta = { type: "response.output_text.delta", delta: "private-" };
+  const last = (text: string, type = "response.completed") => ({
+    type,
+    response: {
+      id: "fixture", usage,
+      output: [
+        { type: "reasoning", summary: [{ text: "private-reasoning" }] },
+        { type: "message", role: "assistant", content: [
+          { type: "output_text", text }, { type: "refusal", refusal: " 🖋️" },
+        ] },
+      ],
+    },
+  });
+  const batches = [
+    [last("private-whole")],
+    [delta, last("private-whole")],
+    [delta, last("corrected")],
+    [last("private-incomplete", "response.incomplete")],
+    [delta],
+  ];
+  t.mock.method(globalThis, "fetch", async () => {
+    const frames = batches.shift()!.map((e) => `data: ${JSON.stringify(e)}\n\n`);
+    return new Response(frames.join(""), { headers: { "content-type": "text/event-stream" } });
+  });
+  const chat = async () => (await request("POST", "/api/chat", JSON.stringify({
+    message: "private-question", instructions: "private-rules",
+  }))).body;
+  const done = { type: "done", responseId: "fixture", usage };
+  assert.deepEqual(await chat(), [{ type: "delta", text: "private-whole 🖋️" }, done]);
+  assert.deepEqual(await chat(), [{ type: "delta", text: "private-" }, { type: "delta", text: "whole 🖋️" }, done]);
+  assert.deepEqual(await chat(), [{ type: "delta", text: "private-" }, { type: "replace", text: "corrected 🖋️" }, done]);
+  const incomplete = await chat();
+  assert.equal(incomplete[0].text, "private-incomplete 🖋️");
+  assert.equal(incomplete[1].type, "error");
+  const truncated = await chat();
+  assert.equal(truncated[0].text, "private-");
+  assert.equal(truncated[1].type, "error");
+  assert.equal(localUsage.summary().totals.requests, 4);
+  assert.equal(journal.recent(10).filter((entry) => entry.action === "stream_error").length, 2);
+  assert.doesNotMatch(JSON.stringify([journal.recent(10), localUsage.summary()]), /private-/);
+});

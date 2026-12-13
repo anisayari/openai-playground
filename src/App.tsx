@@ -574,7 +574,14 @@ function ChatWorkspace({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const request = useRef<AbortController | null>(null);
 
-  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    const stop = () => request.current?.abort();
+    window.addEventListener("pagehide", stop);
+    return () => {
+      window.removeEventListener("pagehide", stop);
+      stop();
+    };
+  }, []);
 
   useEffect(() => {
     if (!active) {
@@ -621,15 +628,16 @@ function ChatWorkspace({
       if (!response.ok) throw new Error(await readError(response));
       if (!response.body) throw new Error("The response stream is unavailable.");
 
-      const id = await readChatStream(response.body, (text) => {
+      const update = (text: string, replace = false) => {
         setMessages((current) =>
           current.map((message) =>
             message.id === assistantId
-              ? { ...message, content: message.content + text }
+              ? { ...message, content: replace ? text : message.content + text }
               : message,
           ),
         );
-      });
+      };
+      const id = await readChatStream(response.body, update, controller.signal, (text) => update(text, true));
       controller.signal.throwIfAborted();
       setPreviousResponseId(id);
     } catch (caught) {
@@ -1034,6 +1042,8 @@ function ImageWorkspace({
   const referenceUrls = useRef(new Set<string>());
   const editorRef = useRef<ImageEditorHandle>(null);
   const imageRequest = useRef<AbortController | null>(null);
+  const sourceReader = useRef<FileReader | null>(null);
+  const [readingSource, setReadingSource] = useState(false);
 
   const size =
     sizePreset === "custom"
@@ -1045,24 +1055,68 @@ function ImageWorkspace({
   useEffect(
     () => () => {
       imageRequest.current?.abort();
+      cancelSourceRead();
       for (const url of referenceUrls.current) URL.revokeObjectURL(url);
     },
     [],
   );
 
+  function cancelSourceRead() {
+    const reader = sourceReader.current;
+    sourceReader.current = null;
+    reader?.abort();
+  }
+
+  function activateSource(image: string, file: File | null) {
+    cancelSourceRead();
+    setReadingSource(false);
+    setSource(image);
+    setSourceFile(file);
+    setResult("");
+    setTab("edit");
+    setSelectionMode("select");
+    editorRef.current?.clearMask();
+    setError("");
+  }
+
   function chooseFile(file?: File) {
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      setError("Choose an image file.");
+    if (!file || imageRequest.current) return;
+    cancelSourceRead();
+    setReadingSource(false);
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      setError("Choose a PNG, JPEG, or WebP image.");
+      return;
+    }
+    if (!file.size || file.size > 25 * 1024 * 1024) {
+      setError("Choose a non-empty image up to 25 MB.");
       return;
     }
     const reader = new FileReader();
-    reader.onload = () => {
-      setSource(String(reader.result));
-      setSourceFile(file);
-      setResult("");
-      setTab("edit");
-      setError("");
+    sourceReader.current = reader;
+    setReadingSource(true);
+    reader.onerror = () => {
+      if (sourceReader.current !== reader) return;
+      sourceReader.current = null;
+      setReadingSource(false);
+      setError("Could not read the image. Choose a valid PNG, JPEG, or WebP file.");
+    };
+    reader.onload = async () => {
+      if (sourceReader.current !== reader) return;
+      const image = new Image();
+      image.src = String(reader.result);
+      try {
+        await image.decode();
+        if (sourceReader.current === reader) {
+          activateSource(image.src, file);
+          setActiveIterationId("");
+        }
+      } catch {
+        if (sourceReader.current === reader) {
+          sourceReader.current = null;
+          setReadingSource(false);
+          setError("Could not decode the image. Your previous source is unchanged.");
+        }
+      }
     };
     reader.readAsDataURL(file);
   }
@@ -1137,7 +1191,7 @@ function ImageWorkspace({
   }
 
   async function generateImage() {
-    if (!prompt.trim() || imageRequest.current || !requireKey()) return;
+    if (!prompt.trim() || sourceReader.current || imageRequest.current || !requireKey()) return;
     const controller = new AbortController();
     imageRequest.current = controller;
     setLoading(true);
@@ -1174,14 +1228,11 @@ function ImageWorkspace({
       const data = await response.json();
       controller.signal.throwIfAborted();
       const image = `data:${data.mimeType};base64,${data.image}`;
-      const generatedExtension = outputFormat === "jpeg" ? "jpg" : outputFormat;
       setResult(image);
       setResultFormat(outputFormat);
       setSource(image);
-      setSourceFile(
-        await dataUrlToFile(image, `generation.${generatedExtension}`),
-      );
-      controller.signal.throwIfAborted();
+      setSourceFile(null);
+      editorRef.current?.clearMask();
       registerIteration(
         image,
         outputFormat,
@@ -1204,15 +1255,19 @@ function ImageWorkspace({
   }
 
   async function editImage() {
-    if (!source || !prompt.trim() || imageRequest.current || !requireKey()) return;
+    if (!source || !prompt.trim() || sourceReader.current || imageRequest.current || !requireKey()) return;
     const controller = new AbortController();
     imageRequest.current = controller;
     setLoading(true);
     setError("");
     try {
-      const imageFile =
-        sourceFile || (await dataUrlToFile(source, "source-image.png"));
-      const mask = await editorRef.current?.getMaskBlob();
+      if (!editorRef.current) throw new Error("Wait for the image editor before submitting.");
+      const mask = await editorRef.current.getMaskBlob();
+      controller.signal.throwIfAborted();
+      const extension = source.startsWith("data:image/jpeg;") ? "jpg"
+        : source.startsWith("data:image/webp;") ? "webp" : "png";
+      const imageFile = sourceFile || await dataUrlToFile(source, `source-image.${extension}`);
+      controller.signal.throwIfAborted();
       const form = new FormData();
       form.append("image", imageFile);
       for (const reference of references) {
@@ -1245,16 +1300,9 @@ function ImageWorkspace({
     }
   }
 
-  async function useResultAsSource() {
-    if (!result) return;
-    setSource(result);
-    setSourceFile(
-      await dataUrlToFile(result, `edited-image.${downloadExtension}`),
-    );
-    setResult("");
-    editorRef.current?.clearMask();
-    setSelectionMode("select");
-    setTab("edit");
+  function useResultAsSource() {
+    if (!result || imageRequest.current) return;
+    activateSource(result, null);
     setToast("The result is now the new source image.");
   }
 
@@ -1264,16 +1312,10 @@ function ImageWorkspace({
     setActiveIterationId(iteration.id);
   }
 
-  async function branchFromIteration(iteration: ImageIteration) {
-    const extension = iteration.format === "jpeg" ? "jpg" : iteration.format;
-    setSource(iteration.image);
-    setSourceFile(
-      await dataUrlToFile(iteration.image, `iteration.${extension}`),
-    );
-    setResult("");
+  function branchFromIteration(iteration: ImageIteration) {
+    if (imageRequest.current) return;
+    activateSource(iteration.image, null);
     setActiveIterationId(iteration.id);
-    setTab("edit");
-    editorRef.current?.clearMask();
     setToast("Iteration loaded as the new editable source.");
   }
 
@@ -1310,8 +1352,10 @@ function ImageWorkspace({
             chooseFile(event.dataTransfer.files[0]);
           }}
         >
-          {tab === "edit" && source ? (
-            <div className={`editor-layout ${result ? "with-result" : ""}`}>
+          {/* Keep the mask and its undo history attached to the same source. */}
+          {source && (
+            <div className={`editor-layout ${result ? "with-result" : ""}`}
+              style={tab === "edit" ? undefined : { display: "none" }}>
               <div className="editor-pane">
                 <span className="image-caption">SOURCE + SELECTION</span>
                 <ImageEditor
@@ -1334,7 +1378,8 @@ function ImageWorkspace({
                 </motion.div>
               )}
             </div>
-          ) : result ? (
+          )}
+          {tab === "edit" && source ? null : result ? (
             <motion.div
               className="generated-result"
               initial={{ opacity: 0, scale: 0.98 }}
@@ -1376,7 +1421,10 @@ function ImageWorkspace({
           className="hidden-input"
           type="file"
           accept="image/png,image/jpeg,image/webp"
-          onChange={(event) => chooseFile(event.target.files?.[0])}
+          onChange={(event) => {
+            chooseFile(event.currentTarget.files?.[0]);
+            event.currentTarget.value = "";
+          }}
         />
         <input
           ref={referenceInput}
@@ -1396,6 +1444,7 @@ function ImageWorkspace({
               <button
                 className="quiet-button"
                 onClick={() => fileInput.current?.click()}
+                disabled={loading}
               >
                 <Upload size={15} />
                 Source
@@ -1460,7 +1509,7 @@ function ImageWorkspace({
                     </button>
                     <button
                       onClick={() => editorRef.current?.clearMask()}
-                      disabled={!editorHistory.hasSelection}
+                      disabled={!editorHistory.canUndo && !editorHistory.canRedo}
                       title="Clear selection"
                     >
                       <RotateCcw size={14} />
@@ -1479,7 +1528,7 @@ function ImageWorkspace({
                     <ArrowDownToLine size={15} />
                     Download
                   </a>
-                  <button className="quiet-button" onClick={useResultAsSource}>
+                  <button className="quiet-button" onClick={useResultAsSource} disabled={loading}>
                     <Check size={15} />
                     Iterate from result
                   </button>
@@ -1523,7 +1572,8 @@ function ImageWorkspace({
                     </button>
                     <button
                       className="iteration-branch"
-                      onClick={() => void branchFromIteration(iteration)}
+                      onClick={() => branchFromIteration(iteration)}
+                      disabled={loading}
                     >
                       Edit
                     </button>
@@ -1742,12 +1792,14 @@ function ImageWorkspace({
           </button>
         )}
 
-        {error && <div className="inline-error">{error}</div>}
+        {readingSource && <p role="status">Reading source image…</p>}
+        {error && <div role="alert" className="inline-error">{error}</div>}
 
         <button
           className="primary-button full-width"
           disabled={
             loading ||
+            readingSource ||
             !prompt.trim() ||
             Boolean(sizeError) ||
             (tab === "edit" && !source)

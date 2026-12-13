@@ -1,5 +1,7 @@
 import "dotenv/config";
 import fs from "node:fs";
+import { once } from "node:events";
+import { pipeline } from "node:stream/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,6 +15,7 @@ import multer from "multer";
 import OpenAI, { toFile } from "openai";
 import { isLocalRequest, SessionKeys, sessionLifetime } from "./local-access";
 import { redactString } from "./local-data";
+import { finalChatText } from "./chat-output";
 import { journal } from "./local-journal";
 import { localUsage } from "./local-usage";
 
@@ -229,20 +232,12 @@ app.get("/api/journal/files/:name", (req, res) => {
 
 app.get("/api/journal/export", async (_req, res, next) => {
   try {
-    const files = journal.listFiles().reverse();
     const filename = `open-studio-history-${new Date().toISOString().slice(0, 10)}.jsonl`;
     res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
-    for (const file of files) {
-      const filePath = journal.resolveFile(file.name);
-      if (!filePath) continue;
-      for await (const chunk of fs.createReadStream(filePath)) {
-        res.write(chunk);
-      }
-    }
-    res.end();
+    await pipeline(journal.exportChunks(), res);
   } catch (error) {
-    next(error);
+    if (!res.destroyed) next(error);
   }
 });
 
@@ -374,9 +369,31 @@ app.post("/api/chat", async (req, res, next) => {
     res.flushHeaders();
 
     const controller = new AbortController();
+    const frame = (value: object) => JSON.stringify(value) + "\n";
+    const emit = async (value: object) => {
+      if (!res.write(frame(value))) await once(res, "drain", { signal: controller.signal });
+    };
+    const interrupted = (action: "disconnected" | "stream_error") => {
+      journal.write({
+        level: action === "disconnected" ? "warn" : "error",
+        category: "chat",
+        action,
+        summary: action === "disconnected" ? "Chat client disconnected" : "Chat streaming error",
+        sessionId,
+        data: {
+          model: modelName,
+          durationMs: Date.now() - startedAt,
+          ...contentData({ prompt, partialResponse: assistantText }),
+        },
+      });
+    };
     res.once("close", () => {
-      if (!res.writableEnded) controller.abort();
+      if (!res.writableEnded) {
+        controller.abort();
+        interrupted("disconnected");
+      }
     });
+    if (res.destroyed) return;
     const stream = await client.responses.create({
       model,
       input: prompt,
@@ -389,29 +406,38 @@ app.post("/api/chat", async (req, res, next) => {
     }, { signal: controller.signal });
 
     for await (const event of stream) {
+      if (controller.signal.aborted) return;
       if (event.type === "response.output_text.delta" || event.type === "response.refusal.delta") {
         assistantText += event.delta;
-        res.write(`${JSON.stringify({ type: "delta", text: event.delta })}\n`);
+        await emit({ type: "delta", text: event.delta });
       }
 
-      if (event.type === "response.completed" ||
-          (event.type === "response.incomplete" && event.response.usage)) {
-        localUsage.recordText({
-          category: "chat",
-          operation: "response",
-          model: modelName,
-          usage: event.response.usage,
-          details: { responseId: event.response.id },
-        });
+      if (event.type === "response.completed" || event.type === "response.incomplete") {
+        if (event.type === "response.completed" || event.response.usage) {
+          localUsage.recordText({
+            category: "chat",
+            operation: "response",
+            model: modelName,
+            usage: event.response.usage,
+            details: { responseId: event.response.id },
+          });
+        }
+        // Some streams omit deltas. Prefer the final visible snapshot and
+        // transmit only its missing suffix if the original prefix matches.
+        const final = finalChatText(event.response);
+        if (final && final !== assistantText) {
+          const suffix = final.startsWith(assistantText);
+          const text = suffix ? final.slice(assistantText.length) : final;
+          assistantText = final;
+          await emit({ type: suffix ? "delta" : "replace", text });
+        }
       }
 
       if (event.type === "response.completed") {
-        if (!assistantText && event.response.output_text) {
-          assistantText = event.response.output_text;
-          res.write(`${JSON.stringify({ type: "delta", text: assistantText })}\n`);
-        }
-        if (!assistantText) {
-          res.end(`${JSON.stringify({ type: "error", error: "The model returned no text." })}\n`);
+        if (!assistantText || !event.response.id) {
+          interrupted("stream_error");
+          res.end(frame({ type: "error", error: assistantText
+            ? "The response identifier is missing." : "The model returned no text." }));
           return;
         }
         journal.write({
@@ -427,47 +453,28 @@ app.post("/api/chat", async (req, res, next) => {
             durationMs: Date.now() - startedAt,
             ...contentData({
               prompt,
-              response: assistantText || event.response.output_text,
+              response: assistantText,
             }),
           },
         });
-        res.write(
-          `${JSON.stringify({
-            type: "done",
-            responseId: event.response.id,
-            usage: event.response.usage,
-          })}\n`,
-        );
-        break;
+        res.end(frame({ type: "done", responseId: event.response.id, usage: event.response.usage }));
+        return;
       }
 
       if (event.type === "error" || event.type === "response.failed" || event.type === "response.incomplete") {
         const message = event.type === "error" ? event.message
           : event.type === "response.incomplete" ? "The model returned an incomplete response."
           : event.response.error?.message;
-        journal.write({
-          level: "error",
-          category: "chat",
-          action: "stream_error",
-          summary: "Chat streaming error",
-          sessionId,
-          data: {
-            model: modelName,
-            durationMs: Date.now() - startedAt,
-            ...contentData({ prompt, partialResponse: assistantText }),
-          },
-        });
-        res.write(
-          `${JSON.stringify({
-            type: "error",
-            error: redactString(message || "Streaming error."),
-          })}\n`,
-        );
-        break;
+        interrupted("stream_error");
+        res.end(frame({ type: "error", error: redactString(message || "Streaming error.") }));
+        return;
       }
     }
 
-    res.end();
+    if (!controller.signal.aborted) {
+      interrupted("stream_error");
+      res.end(frame({ type: "error", error: "The chat stream closed before the response was complete." }));
+    }
   } catch (error) {
     if (res.destroyed) return;
     if (res.headersSent) {

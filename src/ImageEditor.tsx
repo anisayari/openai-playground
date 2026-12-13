@@ -98,10 +98,24 @@ function renderOperations(
   }
 }
 
+// A click with the rectangle tool or erasing an entire selection leaves no
+// selected pixels. Read small strips to avoid copying another full canvas.
+function containsSelection(context: CanvasRenderingContext2D) {
+  const { width, height } = context.canvas;
+  for (let y = 0; y < height; y += 64) {
+    const { data } = context.getImageData(0, y, width, Math.min(64, height - y));
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] !== 0) return true;
+    }
+  }
+  return false;
+}
+
 const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
   ({ source, brushSize, tool, mode, onHistoryChange }, ref) => {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [dimensions, setDimensions] = useState({
+      source: "",
       width: 1024,
       height: 1024,
     });
@@ -114,6 +128,7 @@ const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
       const image = new Image();
       image.onload = () => {
         setDimensions({
+          source,
           width: image.naturalWidth || 1024,
           height: image.naturalHeight || 1024,
         });
@@ -121,6 +136,7 @@ const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
         setRedoStack([]);
       };
       image.src = source;
+      return () => { image.onload = null; };
     }, [source]);
 
     useEffect(() => {
@@ -151,6 +167,7 @@ const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
     }
 
     function beginOperation(event: React.PointerEvent<HTMLCanvasElement>) {
+      if (dimensions.source !== source || !event.isPrimary || event.button !== 0) return;
       event.currentTarget.setPointerCapture(event.pointerId);
       drawingRef.current = true;
       const point = getPoint(event);
@@ -179,7 +196,7 @@ const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
     }
 
     function continueOperation(event: React.PointerEvent<HTMLCanvasElement>) {
-      if (!drawingRef.current || activeIndexRef.current === null) return;
+      if (!event.isPrimary || !drawingRef.current || activeIndexRef.current === null) return;
       const point = getPoint(event);
       setOperations((current) =>
         current.map((operation, index) => {
@@ -201,6 +218,7 @@ const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
     }
 
     function clearMask() {
+      endOperation();
       setOperations([]);
       setRedoStack([]);
     }
@@ -230,29 +248,32 @@ const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
       undo,
       redo,
       getMaskBlob: async () => {
-        if (!operations.some((operation) => operation.mode === "select")) {
-          return null;
-        }
+        if (dimensions.source !== source) throw new Error("Wait for the source image to load.");
+        if (!operations.length) return null;
+        const failed = "Could not prepare your selection. No edit was sent.";
 
         const selection = document.createElement("canvas");
         selection.width = dimensions.width;
         selection.height = dimensions.height;
         const selectionContext = selection.getContext("2d");
-        if (!selectionContext) return null;
+        if (!selectionContext) throw new Error(failed);
         renderOperations(selectionContext, operations, "rgba(255, 255, 255, 1)");
+        if (!containsSelection(selectionContext)) {
+          throw new Error("The selection is empty. Paint an area or clear the selection for a full-image edit.");
+        }
 
         const mask = document.createElement("canvas");
         mask.width = dimensions.width;
         mask.height = dimensions.height;
         const maskContext = mask.getContext("2d");
-        if (!maskContext) return null;
+        if (!maskContext) throw new Error(failed);
         maskContext.fillStyle = "rgba(0, 0, 0, 1)";
         maskContext.fillRect(0, 0, mask.width, mask.height);
         maskContext.globalCompositeOperation = "destination-out";
         maskContext.drawImage(selection, 0, 0);
 
-        return new Promise<Blob | null>((resolve) =>
-          mask.toBlob(resolve, "image/png"),
+        return new Promise<Blob>((resolve, reject) =>
+          mask.toBlob((blob) => blob?.size ? resolve(blob) : reject(new Error(failed)), "image/png"),
         );
       },
     }));
